@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"desktop/core"
 
@@ -160,13 +161,20 @@ func (a *app) openWallpapers() {
 }
 
 func (a *app) heroEyebrow() string {
+	now := time.Now()
 	switch {
 	case a.running:
 		return "正在更换壁纸"
 	case a.last != nil && a.last.err == nil:
-		return "当前壁纸 · " + a.last.at.Format("1月2日 15:04") + " 更换"
+		if a.last.at.IsZero() {
+			return "当前壁纸"
+		}
+		return "当前壁纸 · " + formatShortTime(a.last.at, now) + " 更换"
 	case a.stoppedWithCopies():
-		return "当前壁纸 · " + a.last.at.Format("1月2日 15:04") + " 更换（中途停止）"
+		if a.last.at.IsZero() {
+			return "当前壁纸（中途停止）"
+		}
+		return "当前壁纸 · " + formatShortTime(a.last.at, now) + " 更换（中途停止）"
 	case len(a.walls.all) > 0:
 		return "当前壁纸"
 	default:
@@ -339,8 +347,9 @@ func (a *app) statStrip(c *ui.Context) {
 		}
 		cell(1, "采样", value, sub, t.TextMuted, tip)
 		// 定时自动换（设置里的「自动换壁纸」）没打开时不占一格
+		now := time.Now()
 		if h := a.buildConfig().AutoRunHours; h > 0 {
-			cell(2, "自动换", autoRunLabel(h), "下一次 "+a.nextAutoRun().Format("1月2日 15:04"), t.TextMuted,
+			cell(2, "自动换", autoRunLabel(h), "下一次 "+formatNextAuto(a.nextAutoRun(), now), t.TextMuted,
 				"应用开着时按这个间隔自动换一批（不删原图），在「设置 › 自动换壁纸」里修改或关闭")
 		}
 
@@ -348,9 +357,9 @@ func (a *app) statStrip(c *ui.Context) {
 		case r == nil:
 			cell(3, "上次运行", "—", "尚未运行", t.TextMuted, "")
 		case errors.Is(r.err, core.ErrCanceled):
-			cell(3, "上次运行", "已停止", r.at.Format("1月2日 15:04"), t.TextMuted, "")
+			cell(3, "上次运行", "已停止", formatShortTime(r.at, now), t.TextMuted, "")
 		case r.err != nil:
-			cell(3, "上次运行", "失败", r.at.Format("1月2日 15:04"), t.Danger, "")
+			cell(3, "上次运行", "失败", formatShortTime(r.at, now), t.Danger, "")
 		default:
 			sub, color := a.resultBrief(), t.TextMuted
 			if r.sum.Copy.Failed > 0 {

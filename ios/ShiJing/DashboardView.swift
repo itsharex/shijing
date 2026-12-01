@@ -324,10 +324,19 @@ struct DashboardView: View {
     @ViewBuilder private var connectionSection: some View {
         if case .offline(let msg) = session.connection, let hold = session.hold {
             Section {
-                NoticeRow(icon: "wifi.slash",
-                          title: session.snapshotAt.map { "离线模式 · \(Self.ago($0))同步" } ?? "离线模式",
-                          detail: msg + "只能查看已缓存的图片。" + queuedNote,
-                          color: .secondary)
+                if let at = session.snapshotAt {
+                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                        NoticeRow(icon: "wifi.slash",
+                                  title: "离线模式 · \(Self.ago(at, now: ctx.date))同步",
+                                  detail: msg + "只能查看已缓存的图片。" + queuedNote,
+                                  color: .secondary)
+                    }
+                } else {
+                    NoticeRow(icon: "wifi.slash",
+                              title: "离线模式",
+                              detail: msg + "只能查看已缓存的图片。" + queuedNote,
+                              color: .secondary)
+                }
                 if hold == .manual {
                     Button("退出离线模式") { OfflineMode.shared.manual = false }
                 }
@@ -335,8 +344,10 @@ struct DashboardView: View {
         } else if case .offline(let msg) = session.connection {
             Section {
                 if let at = session.snapshotAt {
-                    NoticeRow(icon: "wifi.exclamationmark", title: "离线 · \(Self.ago(at))同步",
-                              detail: "正在重新连接，只能查看已缓存的图片。" + queuedNote)
+                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                        NoticeRow(icon: "wifi.exclamationmark", title: "离线 · \(Self.ago(at, now: ctx.date))同步",
+                                  detail: "正在重新连接，只能查看已缓存的图片。" + queuedNote)
+                    }
                 } else {
                     NoticeRow(icon: "wifi.exclamationmark", title: "连接已断开，正在重新连接",
                               details: queuedNote.isEmpty ? [msg] : [msg, queuedNote])
@@ -353,8 +364,8 @@ struct DashboardView: View {
     }
 
     /// 「3 小时前」「刚刚」：快照有多旧。
-    static func ago(_ at: Date) -> String {
-        let s = Date().timeIntervalSince(at)
+    static func ago(_ at: Date, now: Date = Date()) -> String {
+        let s = max(0, now.timeIntervalSince(at))
         switch s {
         case ..<90: return "刚刚"
         case ..<3600: return "\(max(1, Int(s / 60))) 分钟前"
@@ -494,10 +505,14 @@ struct DashboardView: View {
                 // 换上了几张、什么时候换的，横幅卡上已经写了；这里只列时间和对比出来的指标
                 HStack(spacing: 8) {
                     Image(systemName: style.icon).foregroundStyle(style.color)
-                    Text(l.date, format: .dateTime.month().day().hour().minute())
-                        .font(.subheadline)
+                    if l.at > 0 {
+                        Text(l.date, format: .dateTime.month().day().hour().minute())
+                            .font(.subheadline)
+                    } else {
+                        Text(style.text).font(.subheadline)
+                    }
                     Spacer()
-                    if l.status != "ok" {
+                    if l.status != "ok", l.at > 0 {
                         Text(style.text).font(.footnote).foregroundStyle(style.color)
                     }
                 }

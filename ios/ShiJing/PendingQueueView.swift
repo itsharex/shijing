@@ -71,8 +71,10 @@ struct PendingQueueView: View {
                 Text(it.display)
                     .font(.footnote).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                Text(it.date, format: .dateTime.month().day().hour().minute())
-                    .font(.caption2).foregroundStyle(.tertiary)
+                if it.at > 0 {
+                    Text(it.date, format: .dateTime.month().day().hour().minute())
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
             }
             Spacer()
             if canceling.contains(it.path) {

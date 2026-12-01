@@ -46,6 +46,21 @@ func TestRunPendingSkipsChangedFile(t *testing.T) {
 	}
 }
 
+// SMB / 网络卷重挂载后亚秒精度可能有舍入差异：1 秒以内视为未变化，>= 1 秒视为已改动。
+func TestFingerprintMatchSubsecondTolerance(t *testing.T) {
+	base := time.Unix(1796000000, 500_000_000)
+	e := PendingDelete{Path: "/a.jpg", Size: 100, ModTime: base}
+	if !fingerprintMatch(e, 100, time.Unix(1796000000, 0)) {
+		t.Error("500ms 亚秒舍入差异应视为同一文件")
+	}
+	if fingerprintMatch(e, 100, base.Add(time.Second)) {
+		t.Error("相差 1 秒应判定为文件已变动")
+	}
+	if fingerprintMatch(e, 101, base) {
+		t.Error("文件大小不同应判定为已变动")
+	}
+}
+
 // 排队时没拿到指纹（全零）：只要求文件还在。
 func TestRunPendingWithoutFingerprint(t *testing.T) {
 	dir := t.TempDir()

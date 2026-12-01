@@ -63,7 +63,7 @@ func (a *app) resultDetail() string {
 	if a.cfg.ArchiveEnabled {
 		parts = append(parts, fmt.Sprintf("归档 %d 张", s.Copy.Archived))
 	}
-	parts = append(parts, fmt.Sprintf("%s 完成，用时 %.0f 秒", a.last.at.Format("1月2日 15:04"), s.Elapsed.Seconds()))
+	parts = append(parts, fmt.Sprintf("%s 完成，用时 %.0f 秒", formatShortTime(a.last.at, time.Now()), s.Elapsed.Seconds()))
 	return strings.Join(parts, "\n")
 }
 

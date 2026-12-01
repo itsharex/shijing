@@ -12,21 +12,21 @@ import (
 	"time"
 )
 
-// dirMtime 返回目录里"有意义的文件"的最新 mtime（秒，浮点），递归子目录，
+// dirMtimeNano 返回目录里"有意义的文件"的最新 mtime（Unix 纳秒），递归子目录，
 // 跳过已知噪声条目（定义见 imageutil.go 的 isIgnoredEntry）。不用目录自身的 mtime。
-func dirMtime(dir string) float64 {
+func dirMtimeNano(dir string) int64 {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0
 	}
-	var max float64
+	var maxNano int64
 	for _, e := range entries {
 		if isIgnoredEntry(e.Name()) {
 			continue
 		}
 		if e.IsDir() { // DirEntry 来自 lstat，软链接不算目录，与 is_dir(follow_symlinks=False) 一致
-			if m := dirMtime(filepath.Join(dir, e.Name())); m > max {
-				max = m
+			if m := dirMtimeNano(filepath.Join(dir, e.Name())); m > maxNano {
+				maxNano = m
 			}
 			continue
 		}
@@ -34,11 +34,11 @@ func dirMtime(dir string) float64 {
 		if err != nil {
 			continue
 		}
-		if m := float64(info.ModTime().UnixNano()) / 1e9; m > max {
-			max = m
+		if m := info.ModTime().UnixNano(); m > maxNano {
+			maxNano = m
 		}
 	}
-	return max
+	return maxNano
 }
 
 type thresholds struct {
@@ -59,14 +59,32 @@ type sampleDirCache struct {
 }
 
 type sorterState struct {
-	Thresholds *thresholds        `json:"thresholds,omitempty"`
-	Dirs       map[string]float64 `json:"dirs,omitempty"`
+	Thresholds *thresholds `json:"thresholds,omitempty"`
+	// DirsNano 按目录记录 Unix 纳秒 mtime（精确整数，无 float64 尾数截断）；
+	// Dirs 仅用于向后兼容读取旧版 float64 秒格式状态文件，写回时会逐步迁移到 DirsNano。
+	DirsNano map[string]int64   `json:"dirs_nano,omitempty"`
+	Dirs     map[string]float64 `json:"dirs,omitempty"`
 	// Rejected 是各目录里不合格、但还留在图库里的图（模拟运行、删除失败）：目录没变化被跳过时，
 	// 靠它仍然知道里面哪些图不能选（SortResult.Remaining → 采样时排除）。
 	Rejected map[string][]string `json:"rejected,omitempty"`
 	// SampleCache 是「仅采样目录」里每个具体目录的图片签名与不合格文件名列表，
 	// 目录内图片未增删改时跳过重复打开文件头检查分辨率。
 	SampleCache map[string]sampleDirCache `json:"sample_cache,omitempty"`
+}
+
+// dirUnchanged 判断目录 mtime（Unix 纳秒）是否与状态中已记录的一致或未更新。
+// 优先对比新格式 DirsNano，缺失时兼容读取旧格式 Dirs（float64 秒）。
+func (s sorterState) dirUnchanged(root string, curNano int64) bool {
+	if curNano <= 0 {
+		return false
+	}
+	if prev, ok := s.DirsNano[root]; ok {
+		return curNano <= prev
+	}
+	if prev, ok := s.Dirs[root]; ok {
+		return float64(curNano)/1e9 <= prev
+	}
+	return false
 }
 
 func loadState(path string) sorterState {
@@ -98,8 +116,8 @@ type SortOptions struct {
 	DeleteLog   string // 实际删除的文件追加记录到这里；为空则不记录
 }
 
-// LogDeletion 往删除日志追加一行：时间、阈值、完整路径、原因（制表符分隔）。
-// 早期的日志没有原因这一列，ReadDeleteLog 两种都认。
+// LogDeletion 往删除日志追加一行：RFC 3339 带时区时间、阈值、完整路径、原因（制表符分隔）。
+// 早期的日志采用无时区本地时间或没有原因这一列，ReadDeleteLog 均兼容读取。
 func LogDeletion(logPath, file string, minW, minH int, reason string) {
 	if logPath == "" {
 		return
@@ -109,7 +127,7 @@ func LogDeletion(logPath, file string, minW, minH int, reason string) {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s\t(阈值 %dx%d)\t%s\t%s\n", time.Now().Format("2006-01-02 15:04:05"), minW, minH, file, reason)
+	fmt.Fprintf(f, "%s\t(阈值 %dx%d)\t%s\t%s\n", time.Now().Format(time.RFC3339), minW, minH, file, reason)
 }
 
 // ReasonManual 是手动删除（预览 / 右键菜单 / 手机上的「删除图库里的原图」）记进日志的原因；
@@ -138,7 +156,15 @@ type DeleteRecord struct {
 	Reason string // 旧日志为空
 }
 
-// ReadDeleteLog 读出删除日志，按时间从新到旧排列。文件不存在时返回 nil。
+// parseDeleteLogTime 优先按带时区的 RFC 3339 解析，失败时回退兼容旧版无时区本地时间格式。
+func parseDeleteLogTime(s string) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return at.Local(), nil
+	}
+	return time.ParseInLocation("2006-01-02 15:04:05", s, time.Local)
+}
+
+// ReadDeleteLog 读出删除日志，按时间从新到旧排列（同一秒内保留后写入的在前）。文件不存在时返回 nil。
 func ReadDeleteLog(logPath string) []DeleteRecord {
 	data, err := os.ReadFile(logPath)
 	if err != nil {
@@ -150,7 +176,7 @@ func ReadDeleteLog(logPath string) []DeleteRecord {
 		if len(parts) < 3 {
 			continue
 		}
-		at, err := time.ParseInLocation("2006-01-02 15:04:05", parts[0], time.Local)
+		at, err := parseDeleteLogTime(parts[0])
 		if err != nil {
 			continue
 		}
@@ -161,6 +187,9 @@ func ReadDeleteLog(logPath string) []DeleteRecord {
 		out = append(out, r)
 	}
 	slices.Reverse(out)
+	slices.SortStableFunc(out, func(a, b DeleteRecord) int {
+		return b.At.Compare(a.At)
+	})
 	return out
 }
 
@@ -188,7 +217,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	th := thresholds{o.MinWidth, o.MinHeight, verdictRules}
 	stateDirty := false
 	if o.Incremental && (state.Thresholds == nil || *state.Thresholds != th) {
-		if len(state.Dirs) > 0 || len(state.Rejected) > 0 || len(state.SampleCache) > 0 {
+		if len(state.DirsNano) > 0 || len(state.Dirs) > 0 || len(state.Rejected) > 0 || len(state.SampleCache) > 0 {
 			logf("🔄 筛选阈值或判断规则与上次不同，增量缓存已失效，本次将全量重新检查")
 			stateDirty = true
 		}
@@ -198,7 +227,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 
 	start := time.Now()
 	totalImages, deleteCount, deleted, processedDirs := 0, 0, 0, 0
-	dirMtimes := map[string]float64{} // 已检查完的目录的 mtime，保存状态时复用
+	dirMtimes := map[string]int64{} // 已检查完的目录的 mtime（Unix 纳秒），保存状态时复用
 	dirRejected := map[string][]string{}
 
 	// 先遍历出所有含图片的目录（边遍历边上报找到了几个文件夹），再按遍历顺序逐个处理：
@@ -237,7 +266,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	}
 	logf("🔎 找到 %d 个含图片的文件夹（共遍历 %d 个）", len(dirs), seen)
 
-	mtimes := make([]float64, len(dirs))
+	mtimes := make([]int64, len(dirs))
 	ready := make([]chan struct{}, len(dirs))
 	for i := range ready {
 		ready[i] = make(chan struct{})
@@ -250,7 +279,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 			defer bg.Done()
 			parallelFor(len(dirs), metaWorkers, func(i int) {
 				if !abandon.Load() {
-					mtimes[i] = dirMtime(dirs[i].root)
+					mtimes[i] = dirMtimeNano(dirs[i].root)
 				}
 				close(ready[i])
 			})
@@ -275,10 +304,9 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 		rel := relPath(d.root, d.source)
 		if o.Incremental {
 			<-ready[i]
-			prev, seen := state.Dirs[d.root]
 			// 仅在有历史记录、当前 mtime 有效且未变，并且真删模式下没有遗留的待删不合格图时跳过。
 			// 否则模拟/自动运行记过 mtime 后，后续开启真删会把已知不合格图永久跳过。
-			if seen && mtimes[i] > 0 && mtimes[i] <= prev && !(o.Delete && len(state.Rejected[d.root]) > 0) {
+			if state.dirUnchanged(d.root, mtimes[i]) && !(o.Delete && len(state.Rejected[d.root]) > 0) {
 				res.Remaining = append(res.Remaining, state.Rejected[d.root]...)
 				res.Skipped++
 				logf("  ├─ %s: ⏭️ 已跳过（无变化）", rel)
@@ -336,11 +364,15 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 
 	stateSaved := false
 	if o.Incremental && stateDirty {
-		if state.Dirs == nil {
-			state.Dirs = map[string]float64{}
+		if state.DirsNano == nil {
+			state.DirsNano = map[string]int64{}
 		}
 		for k, v := range dirMtimes {
-			state.Dirs[k] = v
+			state.DirsNano[k] = v
+			delete(state.Dirs, k) // 已迁移至精确纳秒字段，清理旧的 float64 项
+		}
+		if len(state.Dirs) == 0 {
+			state.Dirs = nil
 		}
 		if state.Rejected == nil {
 			state.Rejected = map[string][]string{}

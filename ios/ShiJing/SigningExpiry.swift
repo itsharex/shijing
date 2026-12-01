@@ -29,18 +29,19 @@ enum SigningExpiry {
     }
 
     /// 到期前一天提醒重新安装（每次启动重排一次，重新安装后时间也就跟着更新了）。
+    /// 使用基于绝对时间差的 TimeInterval 触发器，切换时区或夏令时也不会让触发时刻漂移。
     static func scheduleReminder() {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["signing-expiry"])
-        guard let date, case let fire = date.addingTimeInterval(-86400), fire > Date() else { return }
+        guard let date, case let fire = date.addingTimeInterval(-86400),
+              case let interval = fire.timeIntervalSinceNow, interval > 0 else { return }
         let c = UNMutableNotificationContent()
         c.title = "签名明天到期，拾景无法启动"
         c.body = "免费签名 7 天到期（\(date.formatted(.dateTime.month().day().hour().minute()))）。在电脑上重新安装一次就能续上。"
         c.sound = .default
         // 点开这条通知时切到概览并推开「关于」（那里有签名日期和重装的说明）
         c.userInfo = ["target": "about"]
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
         center.add(UNNotificationRequest(identifier: "signing-expiry", content: c,
-                                         trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, interval), repeats: false)))
     }
 }

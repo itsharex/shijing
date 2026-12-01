@@ -269,7 +269,7 @@ func (a *app) remoteSnapshot() remoteState {
 		s.Rejected, s.Deleted, s.DeleteFailed = a.runRejected, a.runDeleted, a.runDelFailed
 	}
 	if l := a.last; l != nil {
-		rl := &remoteLast{At: l.at.Unix(), Status: "ok", Selected: l.sum.Copy.Selected, Copied: l.sum.Copy.Copied,
+		rl := &remoteLast{At: unixSec(l.at), Status: "ok", Selected: l.sum.Copy.Selected, Copied: l.sum.Copy.Copied,
 			Failed: l.sum.Copy.Failed, Elapsed: l.sum.Elapsed.Seconds()}
 		switch {
 		case errors.Is(l.err, core.ErrCanceled):
@@ -282,7 +282,7 @@ func (a *app) remoteSnapshot() remoteState {
 		s.Last = rl
 	}
 	if next := a.nextAutoRun(); !next.IsZero() {
-		s.NextAuto = next.Unix()
+		s.NextAuto = unixSec(next)
 	}
 	return s
 }
@@ -315,7 +315,7 @@ func (a *app) remoteProfiles() []remoteProfile {
 func (a *app) remotePendingList() []remotePendingItem {
 	items := make([]remotePendingItem, 0, len(a.pending))
 	for _, e := range a.pending {
-		items = append(items, remotePendingItem{Path: e.Path, Display: tildify(e.Path), Wall: e.Wall, At: e.AddedAt.Unix()})
+		items = append(items, remotePendingItem{Path: e.Path, Display: tildify(e.Path), Wall: e.Wall, At: unixSec(e.AddedAt)})
 	}
 	return items
 }

@@ -146,21 +146,23 @@ func loadRecord<T: Codable>(
     return RecordLoad(value: nil, syncedAt: nil, error: offlineNote)
 }
 
-/// 记录页顶部的一行：显示的是手机上存的副本时，说明那份是什么时候同步的。
+/// 记录页顶部的一行：显示的是手机上存的副本时，说明那份是什么时候同步的（定时刷新相对时间）。
 struct RecordsCacheNote: View {
     let session: RemoteSession
     let at: Date
 
     var body: some View {
-        Label {
-            Text(session.offline
-                 ? "离线 · \(DashboardView.ago(at))同步，下面是手机上存的副本"
-                 : "无法连接电脑 · 显示的是 \(DashboardView.ago(at))同步的副本")
-        } icon: {
-            Image(systemName: "wifi.slash").foregroundStyle(.orange)
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            Label {
+                Text(session.offline
+                     ? "离线 · \(DashboardView.ago(at, now: ctx.date))同步，下面是手机上存的副本"
+                     : "无法连接电脑 · 显示的是 \(DashboardView.ago(at, now: ctx.date))同步的副本")
+            } icon: {
+                Image(systemName: "wifi.slash").foregroundStyle(.orange)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
     }
 }
 

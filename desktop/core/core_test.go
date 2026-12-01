@@ -553,8 +553,8 @@ func TestRunPipelineStop(t *testing.T) {
 	if entries, _ := os.ReadDir(dest); len(entries) != 1 {
 		t.Errorf("停止后壁纸目录应原样保留，实际 %d 项", len(entries))
 	}
-	if st := loadState(paths.StateFile); len(st.Dirs) != 1 {
-		t.Errorf("增量状态只应记录检查过的 1 个文件夹: %v", st.Dirs)
+	if st := loadState(paths.StateFile); len(st.DirsNano) != 1 {
+		t.Errorf("增量状态只应记录检查过的 1 个文件夹: %v", st.DirsNano)
 	}
 
 	// 复制第一张之后停（图片数要比并发数多，才看得出"不再开始新的"）
@@ -759,6 +759,12 @@ func TestReadDeleteLog(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "deleted.log")
 	os.WriteFile(p, []byte("2026-11-01 10:00:00\t(阈值 3840x2160)\t/old/a.jpg\n坏行\n"), 0o644)
 	LogDeletion(p, "/new/b.jpg", 3840, 2160, "竖屏 1080×1920")
+	// 确认新写入的日志带有 RFC 3339 时区偏移
+	raw, _ := os.ReadFile(p)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if _, err := time.Parse(time.RFC3339, strings.Split(lines[len(lines)-1], "\t")[0]); err != nil {
+		t.Errorf("新写入的删除日志应为 RFC 3339 带时区格式: %q (%v)", lines[len(lines)-1], err)
+	}
 	recs := ReadDeleteLog(p)
 	if len(recs) != 2 || recs[0].Path != "/new/b.jpg" || recs[0].Reason != "竖屏 1080×1920" || recs[1].Path != "/old/a.jpg" || recs[1].Reason != "" {
 		t.Errorf("应从新到旧、兼容没有原因的旧格式: %+v", recs)
@@ -767,6 +773,38 @@ func TestReadDeleteLog(t *testing.T) {
 	// 没有原因的旧日志也是筛选删的
 	if f, m := CountDeletions(ReadDeleteLog(p)); f != 2 || m != 1 {
 		t.Errorf("应是筛选删除 2、手动删除 1，实际 %d、%d", f, m)
+	}
+
+	// 不同时区偏移与乱序行应按绝对时间稳定降序排列
+	p2 := filepath.Join(t.TempDir(), "tz.log")
+	os.WriteFile(p2, []byte(
+		"2026-11-01T12:00:00+08:00\t(阈值 3840x2160)\t/tz/utc04.jpg\t竖屏\n"+
+			"2026-11-01T01:00:00-05:00\t(阈值 3840x2160)\t/tz/utc06.jpg\t竖屏\n"+
+			"2026-11-01T05:00:00Z\t(阈值 3840x2160)\t/tz/utc05.jpg\t竖屏\n",
+	), 0o644)
+	tzRecs := ReadDeleteLog(p2)
+	if len(tzRecs) != 3 || tzRecs[0].Path != "/tz/utc06.jpg" || tzRecs[1].Path != "/tz/utc05.jpg" || tzRecs[2].Path != "/tz/utc04.jpg" {
+		t.Errorf("带时区日志应按真实时间从新到旧排序: %+v", tzRecs)
+	}
+}
+
+func TestSorterStateDirUnchangedNanoAndLegacy(t *testing.T) {
+	nano := int64(1796000000_123456789)
+	st := sorterState{
+		DirsNano: map[string]int64{"/new": nano},
+		Dirs:     map[string]float64{"/legacy": float64(1796000000)},
+	}
+	if !st.dirUnchanged("/new", nano) {
+		t.Error("相同纳秒 mtime 应判定未变化")
+	}
+	if st.dirUnchanged("/new", nano+1) {
+		t.Error("增加 1 纳秒应判定已变化（不能被 float64 截断）")
+	}
+	if !st.dirUnchanged("/legacy", 1796000000_000000000) {
+		t.Error("旧版 float64 状态应向后兼容")
+	}
+	if st.dirUnchanged("/legacy", 1796000001_000000000) {
+		t.Error("旧版目录新增更新后应判定已变化")
 	}
 }
 

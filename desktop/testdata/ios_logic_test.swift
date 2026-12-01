@@ -242,6 +242,33 @@ private func testSlideshowLogic() throws {
     try expect(SlideshowLogic.dateText(date, calendar: cal) == "11月28日 周六", "日期格式错误")
 }
 
+private func testLocalJSONCodecAndZeroDates() throws {
+    struct Box: Codable { var at: Date }
+    let sample = Date(timeIntervalSince1970: 1_796_094_000)
+
+    // 新编码必须产出 1970 Unix 秒（>= cutoff）
+    let data = try LocalJSONCodec.makeEncoder().encode(Box(at: sample))
+    let rawObj = try JSONSerialization.jsonObject(with: data) as? [String: Double]
+    let encodedVal = rawObj?["at"] ?? 0
+    try expect(abs(encodedVal - 1_796_094_000) < 0.001, "应编码为 1970 Unix 秒，实际 \(encodedVal)")
+
+    // 解码新格式（Unix 秒）
+    let decodedNew = try LocalJSONCodec.makeDecoder().decode(Box.self, from: data)
+    try expect(abs(decodedNew.at.timeIntervalSince1970 - sample.timeIntervalSince1970) < 0.001, "新 Unix 秒解码偏差")
+
+    // 兼容解码旧格式（Swift 默认 2001 Apple Reference Date）
+    let legacyData = try JSONEncoder().encode(Box(at: sample))
+    let decodedLegacy = try LocalJSONCodec.makeDecoder().decode(Box.self, from: legacyData)
+    try expect(abs(decodedLegacy.at.timeIntervalSince1970 - sample.timeIntervalSince1970) < 0.001, "旧 2001 纪元缓存解码不兼容")
+
+    // RemoteState.nextAuto == 0 应返回 nil（防止显示 1970-01-01）
+    let zeroStateJSON = Data(#"{"version":"0.4.40","eyebrow":"","title":"","running":false,"stopping":false,"steps":[],"done":0,"total":0,"fraction":-1,"run_delete":false,"rejected":0,"deleted":0,"delete_failed":0,"unmounted":0,"will_delete":false,"next_auto":0,"wallpapers":0,"dest":"","sample_count":10,"library_dirs":1}"#.utf8)
+    let apiDec = JSONDecoder()
+    apiDec.keyDecodingStrategy = .convertFromSnakeCase
+    let state = try apiDec.decode(RemoteState.self, from: zeroStateJSON)
+    try expect(state.nextAutoDate == nil, "next_auto=0 时 nextAutoDate 应为 nil")
+}
+
 @main
 struct IOSLogicTestMain {
     static func main() {
@@ -252,6 +279,7 @@ struct IOSLogicTestMain {
             try testWidgetCachePruner()
             try testReconnectBackoffAndModels()
             try testSlideshowLogic()
+            try testLocalJSONCodecAndZeroDates()
             print("PASS: all iOS core logic tests passed")
         } catch {
             fputs("FAIL: \(error)\n", stderr)

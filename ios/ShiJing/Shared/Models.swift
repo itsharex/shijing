@@ -54,7 +54,7 @@ struct RemoteState: Codable, Equatable {
     /// 电脑上保存的配置方案列表（旧版桌面端没有）
     var profiles: [ConfigProfile]?
 
-    var nextAutoDate: Date? { nextAuto.map { Date(timeIntervalSince1970: $0) } }
+    var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
 }
 
 /// 一套配置方案（场景预设；desktop/remotesnap.go 的 remoteProfile）。

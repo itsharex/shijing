@@ -63,7 +63,11 @@ func parseLogLine(line string) logEntry {
 		e.kind, e.indent = logRun, 0
 		ts := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "▶"), "开始运行"))
 		if at, err := time.ParseInLocation("2006-01-02 15:04:05", ts, time.Local); err == nil {
-			e.text = at.Format("1月2日 15:04:05")
+			if at.Year() != time.Now().Year() {
+				e.text = at.Format("2006年1月2日 15:04:05")
+			} else {
+				e.text = at.Format("1月2日 15:04:05")
+			}
 		}
 	case strings.HasPrefix(raw, "[") && (strings.Contains(raw, "🔥") || strings.Contains(raw, "🗑️")):
 		// 「[set0] 🗑️ 待删除: x.jpg」/「[set0] 🔥 已删除: x.jpg」

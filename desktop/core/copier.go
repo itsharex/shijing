@@ -227,7 +227,7 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 		state = loadState(stateFile)
 		th := thresholds{MinWidth: minW, MinHeight: minH, Rules: verdictRules}
 		if state.Thresholds == nil || *state.Thresholds != th {
-			if len(state.Dirs) > 0 || len(state.Rejected) > 0 || len(state.SampleCache) > 0 {
+			if len(state.DirsNano) > 0 || len(state.Dirs) > 0 || len(state.Rejected) > 0 || len(state.SampleCache) > 0 {
 				stateDirty = true
 			}
 			state = sorterState{Thresholds: &th}

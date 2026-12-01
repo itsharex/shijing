@@ -109,11 +109,19 @@ func RunPendingWithCancel(entries []PendingDelete, mounted, canceled func(path s
 }
 
 // fingerprintMatch 判断文件还是排队时看到的那一个。排队时没拿到指纹（全零）就只要求文件还在。
+// 修改时间采用 < 1 秒容差（与 copy_apply.go 保持一致），避免 SMB/网络卷重挂载后的亚秒精度舍入误判为 Stale。
 func fingerprintMatch(e PendingDelete, size int64, mod time.Time) bool {
 	if e.Size == 0 && e.ModTime.IsZero() {
 		return true
 	}
-	return e.Size == size && e.ModTime.Equal(mod)
+	if e.Size != size {
+		return false
+	}
+	diff := e.ModTime.Sub(mod)
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff < time.Second
 }
 
 // dirMissing 判断文件所在的目录是不是根本不存在（网络卷断开时整条路径都 stat 不到）。

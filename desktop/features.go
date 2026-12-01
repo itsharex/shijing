@@ -30,18 +30,50 @@ func autoRunLabel(hours int) string {
 	}
 }
 
-// nextAutoRun 是下一次自动运行的时间；没开启时返回零值。从上次运行（不论成败）开始计时，
-// 从没运行过就从应用启动开始计时。
+// nextAutoRun 是下一次自动运行的时间；没开启时返回零值。从上次运行（不论成败，含重启前从 ui_state.json
+// 恢复的记录）开始计时，从没运行过时才从应用启动开始计时。
 func (a *app) nextAutoRun() time.Time {
 	h := a.buildConfig().AutoRunHours
 	if h <= 0 {
 		return time.Time{}
 	}
 	base := a.started
-	if a.last != nil && a.last.at.After(base) {
+	if a.last != nil && !a.last.at.IsZero() {
 		base = a.last.at
 	}
 	return base.Add(time.Duration(h) * time.Hour)
+}
+
+// unixSec 将 time.Time 转为 Unix 秒；零值返回 0，避免 time.Time{}.Unix() 产出负数公元元年时间戳。
+func unixSec(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+// formatDayHeading 格式化「删除记录」等按天分组标题：当年显示「1月2日」，跨年补全年份「2006年1月2日」。
+func formatDayHeading(at, now time.Time) string {
+	if at.Year() != now.Year() {
+		return at.Format("2006年1月2日")
+	}
+	return at.Format("1月2日")
+}
+
+// formatShortTime 格式化简短时间：当年显示「1月2日 15:04」，跨年补全年份「2006年1月2日 15:04」。
+func formatShortTime(at, now time.Time) string {
+	if at.Year() != now.Year() {
+		return at.Format("2006年1月2日 15:04")
+	}
+	return at.Format("1月2日 15:04")
+}
+
+// formatNextAuto 格式化下一次自动换壁纸的时间：已到点（重启时已超过间隔）显示「即将运行」。
+func formatNextAuto(next, now time.Time) string {
+	if !next.After(now) {
+		return "即将运行"
+	}
+	return formatShortTime(next, now)
 }
 
 // maybeAutoRun 由后台的定时器每分钟在主线程上调一次（关窗后应用仍在后台运行）。

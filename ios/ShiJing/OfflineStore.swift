@@ -27,7 +27,7 @@ final class OfflineStore {
     static let shared = OfflineStore()
 
     nonisolated let dir: URL?
-    private let decoder = JSONDecoder()
+    private let decoder = LocalJSONCodec.makeDecoder()
 
     /// 写盘都排在这一条串行队列上：编码一整份壁纸列表 + 状态要几毫秒，不该占主线程
     /// （每 5 秒就要写一次）；串行是为了保证先排的写完再写后一份，别让旧快照盖掉新的。
@@ -49,14 +49,14 @@ final class OfflineStore {
         guard let f = file(id) else { return nil }
         return await Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: f) else { return nil }
-            return try? JSONDecoder().decode(Snapshot.self, from: data)
+            return try? LocalJSONCodec.makeDecoder().decode(Snapshot.self, from: data)
         }.value
     }
 
     func save(_ id: String, _ snap: Snapshot) {
         guard let f = file(id) else { return }
         Self.writeQueue.async {
-            let encoder = JSONEncoder()
+            let encoder = LocalJSONCodec.makeEncoder()
             guard let data = try? encoder.encode(snap) else { return }
             try? data.write(to: f, options: .atomic)
         }
@@ -87,7 +87,7 @@ final class OfflineStore {
         guard let f = recordFile(id, kind.rawValue) else { return }
         let cached = Cached(value: value, at: at)
         Self.writeQueue.async {
-            let encoder = JSONEncoder()
+            let encoder = LocalJSONCodec.makeEncoder()
             guard let data = try? encoder.encode(cached) else { return }
             try? data.write(to: f, options: .atomic)
         }

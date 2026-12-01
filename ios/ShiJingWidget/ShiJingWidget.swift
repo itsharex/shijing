@@ -348,11 +348,11 @@ enum WidgetCache {
     private static func stateFile(_ key: String) -> URL { dir.appending(path: "state-\(hash(key)).json") }
 
     static func save(_ s: Snapshot, _ key: String) {
-        if let data = try? JSONEncoder().encode(s) { try? data.write(to: stateFile(key), options: .atomic) }
+        if let data = try? LocalJSONCodec.makeEncoder().encode(s) { try? data.write(to: stateFile(key), options: .atomic) }
     }
 
     static func load(_ key: String) -> Snapshot? {
-        (try? Data(contentsOf: stateFile(key))).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        (try? Data(contentsOf: stateFile(key))).flatMap { try? LocalJSONCodec.makeDecoder().decode(Snapshot.self, from: $0) }
     }
 
     static func imageFile(_ key: String, _ name: String, _ px: Int) -> URL {

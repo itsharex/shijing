@@ -1,5 +1,31 @@
 import Foundation
 
+/// 移动端本地持久化的 JSON 编解码器：统一将 `Date` 编码为 1970 Unix 秒（与服务端接口字段保持一致），
+/// 解码时兼容旧版 `JSONEncoder` 默认写入的 2001 Apple Reference Date（小于 cutoff 的视为 2001 纪元秒）。
+enum LocalJSONCodec {
+    /// 2017-07-14 的 Unix 秒；大于 2001 纪元在 2048 年前的数值，可无歧义区分新旧本地缓存文件。
+    static let unixEpochCutoff: Double = 1_500_000_000
+
+    static func makeEncoder() -> JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .secondsSince1970
+        return e
+    }
+
+    static func makeDecoder() -> JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(Double.self)
+            if raw >= unixEpochCutoff {
+                return Date(timeIntervalSince1970: raw)
+            }
+            return Date(timeIntervalSinceReferenceDate: raw)
+        }
+        return d
+    }
+}
+
 /// 离线时记下的一条壁纸整理操作：「移出」「不再选」连上后自动补上；
 /// 「删除原图」不可撤销，连上后仍需用户在界面上确认。
 struct OfflineQueueAction: Codable, Identifiable, Equatable {

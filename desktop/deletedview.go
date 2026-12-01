@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"desktop/core"
 
@@ -55,6 +56,7 @@ func (a *app) deletedPage(c *ui.Context) {
 		}
 	}
 
+	now := time.Now()
 	shown := shownRecs[:min(len(shownRecs), deletedShown)]
 	for start := 0; start < len(shown); {
 		day := shown[start].At.Format("2006-01-02")
@@ -63,6 +65,7 @@ func (a *app) deletedPage(c *ui.Context) {
 			end++
 		}
 		group := shown[start:end]
+		dayLabel := formatDayHeading(group[0].At, now)
 		closed := a.delClosed[day]
 		c.Key(day)
 		ui.Column(c).Gap(8).Children(func() {
@@ -73,9 +76,9 @@ func (a *app) deletedPage(c *ui.Context) {
 			// ToggleBase 就是「能点、能按空格」的一行，样子自己画：箭头跟着 a.delClosed 走
 			head := ui.ToggleBase(c, &closed).Row().Gap(8).AlignItems(ui.Center).Padding(0, 4).
 				Cursor(ui.CursorPointer).
-				Label(fmt.Sprintf("%s，%d 张，%s", group[0].At.Format("1月2日"), len(group), state))
+				Label(fmt.Sprintf("%s，%d 张，%s", dayLabel, len(group), state))
 			head.Children(func() {
-				ui.Text(c, group[0].At.Format("1月2日")).FontSize(13).Bold()
+				ui.Text(c, dayLabel).FontSize(13).Bold()
 				ui.Text(c, fmt.Sprintf("%d 张", len(group))).FontSize(12).TextColor(t.TextMuted)
 				ui.Spacer(c)
 				icon := iconChevronDown

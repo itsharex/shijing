@@ -319,7 +319,11 @@ struct SettingsPage: View {
             .disabled(disabled)
             if let next = state.nextAutoDate {
                 LabeledContent("下一次") {
-                    Text(next, format: .dateTime.month().day().hour().minute())
+                    if next > Date() {
+                        Text(next, format: .dateTime.month().day().hour().minute())
+                    } else {
+                        Text("即将运行")
+                    }
                 }
             }
         } header: {
@@ -424,8 +428,10 @@ struct SettingsPage: View {
                             Text(it.wall ?? it.name).font(.subheadline)
                             Text(it.display).font(.footnote).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle)
-                            Text(it.date, format: .dateTime.month().day().hour().minute())
-                                .font(.caption2).foregroundStyle(.tertiary)
+                            if it.at > 0 {
+                                Text(it.date, format: .dateTime.month().day().hour().minute())
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                         Spacer()
                         Button("取消") { Task { await session.cancelPending(it) } }

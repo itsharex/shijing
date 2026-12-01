@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"strings"
+	"time"
 
 	"desktop/core"
 
@@ -154,20 +155,21 @@ func (a *app) trayStatus() []string {
 	default:
 		out = append(out, fmt.Sprintf("图库：%d 个目录未连接", n))
 	}
+	now := time.Now()
 	switch r := a.last; {
 	case a.running:
 		out = append(out, "正在更换壁纸 · "+a.progressLabel())
 	case r == nil:
 		out = append(out, "上次运行：尚未运行")
 	case errors.Is(r.err, core.ErrCanceled):
-		out = append(out, "上次运行：已停止 · "+r.at.Format("1月2日 15:04"))
+		out = append(out, "上次运行：已停止 · "+formatShortTime(r.at, now))
 	case r.err != nil:
-		out = append(out, "上次运行：失败 · "+r.at.Format("1月2日 15:04"))
+		out = append(out, "上次运行：失败 · "+formatShortTime(r.at, now))
 	default:
-		out = append(out, fmt.Sprintf("上次运行：已更换 %d 张 · %s", r.sum.Copy.Copied, r.at.Format("1月2日 15:04")))
+		out = append(out, fmt.Sprintf("上次运行：已更换 %d 张 · %s", r.sum.Copy.Copied, formatShortTime(r.at, now)))
 	}
 	if next := a.nextAutoRun(); !next.IsZero() {
-		out = append(out, "下次自动换："+next.Format("1月2日 15:04"))
+		out = append(out, "下次自动换："+formatNextAuto(next, now))
 	}
 	return out
 }

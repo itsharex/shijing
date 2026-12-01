@@ -404,7 +404,7 @@ func (rs *remoteServer) handleDeletions(w http.ResponseWriter, r *http.Request, 
 	recs := core.ReadDeleteLog(rs.a.paths.DeleteLog)
 	items := make([]remoteDeletion, 0, len(recs))
 	for _, d := range recs {
-		items = append(items, remoteDeletion{At: d.At.Unix(), Name: filepath.Base(d.Path), Dir: tildify(filepath.Dir(d.Path)), Reason: d.Reason})
+		items = append(items, remoteDeletion{At: unixSec(d.At), Name: filepath.Base(d.Path), Dir: tildify(filepath.Dir(d.Path)), Reason: d.Reason})
 	}
 	byFilter, manual := core.CountDeletions(recs)
 	body, err := json.Marshal(map[string]any{"total": len(recs), "filter": byFilter, "manual": manual, "items": items})

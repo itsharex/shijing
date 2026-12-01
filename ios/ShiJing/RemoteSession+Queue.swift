@@ -48,13 +48,13 @@ extension RemoteSession {
 
     static func loadQueue(_ id: String) -> [OfflineAction] {
         guard let data = UserDefaults.standard.data(forKey: queueKey(id)) else { return [] }
-        return (try? JSONDecoder().decode([OfflineAction].self, from: data)) ?? []
+        return (try? LocalJSONCodec.makeDecoder().decode([OfflineAction].self, from: data)) ?? []
     }
 
     private func saveQueue() {
         if queued.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.queueKey(macID.uuidString))
-        } else if let data = try? JSONEncoder().encode(queued) {
+        } else if let data = try? LocalJSONCodec.makeEncoder().encode(queued) {
             UserDefaults.standard.set(data, forKey: Self.queueKey(macID.uuidString))
         }
     }

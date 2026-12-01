@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -120,7 +121,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			func() {
 				note := ""
 				if next := a.nextAutoRun(); !next.IsZero() {
-					note = "下一次：" + next.Format("1月2日 15:04")
+					note = "下一次：" + formatNextAuto(next, time.Now())
 				}
 				settingRowNote(c, "间隔", "从上次运行开始计时。", note, func(ui.Element) {
 					labels := make([]string, len(autoRunHours))
