@@ -92,20 +92,29 @@ func main() {
 			go func() { _ = mygo.Shell.OpenPath(core.ExpandUser(p)) }()
 		}
 		a.revealPath = func(p string) { mygo.Shell.ShowItemInFolder(core.ExpandUser(p)) }
-		win = mygo.NewWindow(mygo.WindowOptions{
+		useLiquidGlass := supportsNativeLiquidGlass()
+		a.liquidGlassSidebar = useLiquidGlass
+		winOpts := mygo.WindowOptions{
 			Title:     appName,
 			Width:     1040,
 			Height:    760,
 			MinWidth:  860,
 			MinHeight: 600,
 			StateKey:  "main",
-			// 隐藏标题栏，红绿灯按钮浮在侧边栏上；侧边栏透出 macOS 的毛玻璃材质
+			// 隐藏标题栏，红绿灯按钮浮在侧边栏上；macOS 26 / 27 用原生 NSGlassEffectView 悬浮液态玻璃侧边栏，旧版沿用毛玻璃材质
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			TitleBarHeight:  titleBarHeight,
-			Vibrancy:        mygo.VibrancySidebar,
 			BackgroundColor: "light-dark(#f6f6f8, #1e1e1e)",
 			Content:         ui.View(a.view),
-		})
+		}
+		if useLiquidGlass {
+			// 窗口底层透明，使侧边栏内嵌的原生 NSGlassEffectView 能透过窗口采样桌面与下层窗口；
+			// 内容区与外边距由 view 绘成不透明的 pageBg。
+			winOpts.Transparent = true
+		} else {
+			winOpts.Vibrancy = mygo.VibrancySidebar
+		}
+		win = mygo.NewWindow(winOpts)
 		a.showWindow = func() { a.showMain(win) }
 		a.isFullScreen = win.IsFullScreen
 		a.setFullScreen = win.SetFullScreen

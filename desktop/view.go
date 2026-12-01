@@ -5,6 +5,7 @@ import (
 
 	"desktop/core"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,21 +41,51 @@ func (a *app) view(c *ui.Context) {
 	}
 	t := applyTheme(c)
 	vibrant := c.Vibrancy()
-	if vibrant {
+	glassSide := a.liquidGlassSidebar
+	switch {
+	case glassSide:
+		c.Root().Background(pageBg(t))
+	case vibrant:
 		c.Root().Background(ui.Transparent)
 	}
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		side := ui.Column(c).Width(sidebarWidth).Shrink(0)
-		if !vibrant {
-			side.Background(sidebarBg(t))
+		if glassSide {
+			side := ui.Themed(c, sidebarGlassTheme(t)).Width(sidebarWidth).Shrink(0).
+				Margin(sidebarInset, 0, sidebarInset, sidebarInset).
+				Radius(sidebarGlassRadius).Clip()
+			if !a.slideOpen {
+				side.Material(glass.Glass{Native: true})
+				if t.Dark {
+					side.Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.30))
+				} else {
+					side.Shadow(0, 2, 12, 0, ui.RGBA(0, 0, 0, 0.08))
+				}
+			} else {
+				side.Background(sidebarBg(t))
+			}
+			side.Children(func() { a.sidebar(c, true) })
+		} else {
+			side := ui.Column(c).Width(sidebarWidth).Shrink(0)
+			if !vibrant {
+				side.Background(sidebarBg(t))
+			}
+			side.Children(func() { a.sidebar(c, vibrant) })
+			ui.Box(c).Width(1).Background(hairline(t))
 		}
-		side.Children(func() { a.sidebar(c, vibrant) })
-		ui.Box(c).Width(1).Background(hairline(t))
 
 		ui.Column(c).Grow(1).MinWidth(0).Background(pageBg(t)).Children(func() {
-			// 隐藏标题栏后，内容区顶部这一条用来拖动窗口
-			ui.Box(c).Height(max(c.TitleBar().Height, 24)).Shrink(0).DragWindow()
+			// 隐藏标题栏后，内容区顶部这一条用来拖动窗口；
+			// macOS 26 / 27 的 NSToolbar 会把 TitleBar().Height 报成 66，悬浮侧边栏模式下收紧到 36 保持标题区紧凑。
+			topDrag := max(c.TitleBar().Height, 24)
+			if glassSide {
+				if c.TitleBar().Height > 0 {
+					topDrag = 36
+				} else {
+					topDrag = 24
+				}
+			}
+			ui.Box(c).Height(topDrag).Shrink(0).DragWindow()
 			sc := ui.Scroll(c).Grow(1)
 			a.viewH, a.viewW = sc.LayoutBounds().H, sc.LayoutBounds().W
 			sc.Children(func() {
@@ -114,9 +145,26 @@ func sidebarBg(t *ui.Theme) ui.Color {
 
 // ── 侧边栏 ────────────────────────────────────────────────────────────────
 
+// sidebarTopSpace 返回侧边栏顶部给红绿灯按钮预留的拖拽区高度。
+// macOS 26 / 27 上红绿灯底边在窗口 y=33（即悬浮侧边栏内部 y=23），预留 38 让品牌区紧贴红绿灯下方；
+// 全屏隐藏红绿灯后收紧为常规顶部留白。
+func (a *app) sidebarTopSpace(c *ui.Context) float32 {
+	if !a.liquidGlassSidebar {
+		return titleBarHeight
+	}
+	if c.TitleBar().Height == 0 && a.isFullScreen != nil && a.isFullScreen() {
+		return 16
+	}
+	return 38
+}
+
 func (a *app) sidebar(c *ui.Context, vibrant bool) {
 	t := c.Theme()
-	ui.Box(c).Height(titleBarHeight).Shrink(0).DragWindow()
+	ui.Box(c).Height(a.sidebarTopSpace(c)).Shrink(0).DragWindow()
+	listPad := []float32{0, 8}
+	if a.liquidGlassSidebar {
+		listPad = []float32{0, 10, 10, 10}
+	}
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 18, 14, 18).DragWindow().Children(func() {
 		if appIcon != nil {
 			ui.Image(c, appIcon).Size(34, 34)
@@ -149,7 +197,7 @@ func (a *app) sidebar(c *ui.Context, vibrant bool) {
 		})
 		ui.SidebarItem(c, pageKeys, iconKeyboard, "快捷键")
 		ui.SidebarItem(c, pageAbout, iconInfo, "关于")
-	}).Grow(1).Padding(0, 8).Label("页面")
+	}).Grow(1).Padding(listPad...).Label("页面")
 	list.Background(ui.Transparent)
 
 	// 设置是自动保存的（设置页标题下写着），平时不占地方；只在保存失败时提示

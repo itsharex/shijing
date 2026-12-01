@@ -135,8 +135,9 @@ type app struct {
 	modeIdx int
 	preset  int // resPresets 的下标，len(resPresets) 表示自定义
 
-	page      string
-	prevPage  string // 上一帧的页面：切页时把开着的说明气泡收起来
+	page               string
+	prevPage           string // 上一帧的页面：切页时把开着的说明气泡收起来
+	liquidGlassSidebar bool   // macOS 26 / 27 悬浮液态玻璃侧边栏（main.go 按系统能力启用）
 	filter       dirPanel
 	sample       dirPanel
 	mounts       map[string]mountState

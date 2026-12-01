@@ -74,10 +74,13 @@ func landscape(w, h int, p pal, seed float64) image.Image {
 }
 
 // frame 给截图加上圆角窗口和红绿灯。
-func frame(src *image.RGBA, scale float32) *image.RGBA {
+func frame(src *image.RGBA, scale float32, liquidGlass bool) *image.RGBA {
 	b := src.Bounds()
 	out := image.NewRGBA(b)
 	r := float64(10 * scale)
+	if liquidGlass {
+		r = float64(26 * scale)
+	}
 	w, h := float64(b.Dx()), float64(b.Dy())
 	for y := range b.Dy() {
 		for x := range b.Dx() {
@@ -92,11 +95,15 @@ func frame(src *image.RGBA, scale float32) *image.RGBA {
 		}
 	}
 	lights := []color.RGBA{rgb(255, 95, 87), rgb(254, 188, 46), rgb(40, 200, 64)}
+	startX, stepX, rr := 20.0, 20.0, 6.0
+	if liquidGlass {
+		startX, stepX, rr = 26.0, 23.0, 7.0
+	}
 	for i, c := range lights {
-		cx, cy, rr := float64(20+20*i)*float64(scale), float64(titleBarHeight/2)*float64(scale), 6*float64(scale)
-		for y := int(cy - rr - 2); y <= int(cy+rr+2); y++ {
-			for x := int(cx - rr - 2); x <= int(cx+rr+2); x++ {
-				a := math.Max(0, math.Min(1, rr-math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)+0.5))
+		cx, cy, rad := (startX+stepX*float64(i))*float64(scale), float64(titleBarHeight/2)*float64(scale), rr*float64(scale)
+		for y := int(cy - rad - 2); y <= int(cy+rad+2); y++ {
+			for x := int(cx - rad - 2); x <= int(cx+rad+2); x++ {
+				a := math.Max(0, math.Min(1, rad-math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)+0.5))
 				if a == 0 {
 					continue
 				}
@@ -134,6 +141,7 @@ func TestScreenshots(t *testing.T) {
 		}
 		f, _ := newFakeApp(t)
 		f.version = version
+		f.liquidGlassSidebar = supportsNativeLiquidGlass()
 		// 「关于」页显示数据目录：放进假的家目录里，显示成 ~/Library/Application Support/拾景，
 		// 不露出本机的临时目录，也不会写到真实的配置
 		f.cfgPath = filepath.Join(home, "Library", "Application Support", appName, "config.json")
@@ -223,7 +231,7 @@ func TestScreenshots(t *testing.T) {
 			tt.Advance(2 * time.Second)
 			tt.Frame()
 			out, _ := os.Create(filepath.Join(dir, name+suffix+".png"))
-			png.Encode(out, frame(tt.Image(), 2))
+			png.Encode(out, frame(tt.Image(), 2, f.liquidGlassSidebar))
 			out.Close()
 		}
 		shot("overview")

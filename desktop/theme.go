@@ -15,11 +15,13 @@ var (
 )
 
 const (
-	sidebarWidth   = 216
-	titleBarHeight = 52   // 隐藏标题栏后，红绿灯按钮占的那一条
-	contentMax     = 860  // 单栏页面的最大宽度：表单再宽就不好读了
-	twoColMin      = 1040 // 内容区宽度到这里时，设置类页面改成左右两栏（每栏约 500）
-	twoColMax      = 1360 // 两栏时的最大宽度
+	sidebarWidth       = 216
+	sidebarInset       = 10   // macOS 26 / 27 悬浮液态玻璃侧边栏与窗口边缘的间距
+	sidebarGlassRadius = 16   // 与 macOS 26 / 27 窗口圆角同心的悬浮侧边栏圆角
+	titleBarHeight     = 52   // 隐藏标题栏后，红绿灯按钮占的那一条
+	contentMax         = 860  // 单栏页面的最大宽度：表单再宽就不好读了
+	twoColMin          = 1040 // 内容区宽度到这里时，设置类页面改成左右两栏（每栏约 500）
+	twoColMax          = 1360 // 两栏时的最大宽度
 )
 
 // applyTheme 在系统明暗主题的基础上换上品牌色，并统一圆角。
@@ -58,6 +60,25 @@ func pageBg(t *ui.Theme) ui.Color {
 		return t.Background
 	}
 	return ui.Hex("#F6F6F8")
+}
+
+// sidebarGlassTheme 为 macOS 26 / 27 液态玻璃侧边栏定制局部主题：
+// 悬停与失焦选中态改用半透明叠色，让下层液态玻璃质感自然透出；圆角同步放大到 10，贴合 macOS 26 / 27 胶囊比例。
+// Surface 保留不透明的 sidebarBg，供开启「降低透明度」辅助功能时由 glass.Glass 自动降级使用。
+func sidebarGlassTheme(base *ui.Theme) *ui.Theme {
+	t := *base
+	t.Radius = 10
+	t.Surface = sidebarBg(base)
+	if t.Dark {
+		t.SurfaceHover = ui.RGBA(255, 255, 255, 0.08)
+		t.SurfacePressed = ui.RGBA(255, 255, 255, 0.15)
+		t.TextMuted = ui.RGBA(255, 255, 255, 0.62)
+	} else {
+		t.SurfaceHover = ui.RGBA(0, 0, 0, 0.055)
+		t.SurfacePressed = ui.RGBA(0, 0, 0, 0.095)
+		t.TextMuted = ui.RGBA(0, 0, 0, 0.56)
+	}
+	return &t
 }
 
 // hairline 是卡片描边和行之间的分隔线。
