@@ -51,35 +51,48 @@ struct SetupView: View {
 }
 
 extension View {
-    /// 遥控面板的标题菜单（点顶部的 Mac 名字）：切换 Mac、添加其他 Mac、管理已配对的。
-    func macTitleMenu(store: MacStore, discovery: Discovery) -> some View {
-        modifier(MacTitleMenu(store: store, discovery: discovery))
+    /// 遥控面板的标题菜单（点顶部的 Mac 名字）：把连接状态圆点紧挨着电脑名称放，
+    /// 异常状态在名称下方附带简短说明，点击弹出切换 Mac、离线模式和管理入口。
+    func macTitleMenu(session: RemoteSession, store: MacStore, discovery: Discovery) -> some View {
+        modifier(MacTitleMenu(session: session, store: store, discovery: discovery))
     }
 }
 
 private struct MacTitleMenu: ViewModifier {
+    let session: RemoteSession
     let store: MacStore
     let discovery: Discovery
     @State private var adding = false
     @State private var managing = false
 
     func body(content: Content) -> some View {
+        let look = ConnectionStatusLook(connection: session.connection, held: session.hold != nil)
         content
-            .toolbarTitleMenu {
-                if store.macs.count > 1 {
-                    Picker("切换 Mac", selection: Binding(get: { store.selectedID }, set: { store.selectedID = $0 })) {
-                        ForEach(store.macs) { mac in
-                            Label(mac.name, systemImage: "desktopcomputer").tag(Optional(mac.id))
+            .toolbar {
+                #if os(iOS)
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .title) {
+                        titleMenu(look: look, inlineSubtitle: false)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                    if !look.isLive {
+                        ToolbarItem(placement: .subtitle) {
+                            Text(look.text)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
-                    Divider()
+                } else {
+                    ToolbarItem(placement: .principal) {
+                        titleMenu(look: look, inlineSubtitle: true)
+                    }
                 }
-                Toggle(isOn: Binding(get: { OfflineMode.shared.manual }, set: { OfflineMode.shared.manual = $0 })) {
-                    Label("离线模式", systemImage: "wifi.slash")
+                #else
+                ToolbarItem(placement: .principal) {
+                    titleMenu(look: look, inlineSubtitle: true)
                 }
-                Divider()
-                Button("添加其他 Mac…", systemImage: "plus") { adding = true }
-                Button("管理已配对的 Mac…", systemImage: "list.bullet") { managing = true }
+                #endif
             }
             .sheet(isPresented: $adding) {
                 AddMacView(store: store, discovery: discovery)
@@ -87,6 +100,50 @@ private struct MacTitleMenu: ViewModifier {
             .sheet(isPresented: $managing) {
                 ManageMacsView(store: store)
             }
+    }
+
+    private func titleMenu(look: ConnectionStatusLook, inlineSubtitle: Bool) -> some View {
+        Menu {
+            if store.macs.count > 1 {
+                Picker("切换 Mac", selection: Binding(get: { store.selectedID }, set: { store.selectedID = $0 })) {
+                    ForEach(store.macs) { mac in
+                        Label(mac.name, systemImage: "desktopcomputer").tag(Optional(mac.id))
+                    }
+                }
+                Divider()
+            }
+            Toggle(isOn: Binding(get: { OfflineMode.shared.manual }, set: { OfflineMode.shared.manual = $0 })) {
+                Label("离线模式", systemImage: "wifi.slash")
+            }
+            Divider()
+            Button("添加其他 Mac…", systemImage: "plus") { adding = true }
+            Button("管理已配对的 Mac…", systemImage: "list.bullet") { managing = true }
+        } label: {
+            VStack(alignment: .center, spacing: 1) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(look.color)
+                        .frame(width: 8, height: 8)
+                    Text(session.mac.name)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                if inlineSubtitle, !look.isLive {
+                    Text(look.text)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .tint(.primary)
+        .accessibilityLabel("\(session.mac.name)，连接状态：\(look.text)")
     }
 }
 

@@ -31,7 +31,6 @@ struct DashboardView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .navigationTitle(session.mac.name)
             .iOSInlineTitle()
-            .connectionToolbar(session)
             .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, 8) }
             .fullScreenCoverCompat(item: $previewing) { w in
                 WallPreview(session: session, startName: w.name)
@@ -622,30 +621,34 @@ struct StepsView: View {
     }
 }
 
-/// 工具栏上的连接状态小圆点。只在断开 / 重连 / 配对失效时出现（调用处已经挡掉了正常连接）。
+/// 工具栏上的连接状态标识：已连接时只显示紧凑小绿点；断开 / 重连 / 离线模式 / 配对失效时附带状态文字。
 struct ConnectionBadge: View {
     let connection: RemoteSession.Connection
     /// 离线模式（手动或蜂窝网络）：没有在重连
     var held = false
 
     var body: some View {
-        let (color, text): (Color, String) = switch connection {
-        case .live: (.green, "已连接") // 走不到，调用方只在异常时放它
-        case .connecting: (.orange, "正在连接")
-        case .offline: held ? (.gray, "离线模式") : (.orange, "重新连接中")
-        case .unpaired: (.red, "未配对")
+        let look = ConnectionStatusLook(connection: connection, held: held)
+        if look.isLive {
+            Circle()
+                .fill(look.color)
+                .frame(width: 9, height: 9)
+                .frame(width: 18, height: 18) // 正方形容器让 iOS 26/27 玻璃工具栏气泡保持正圆，旧版也有适度留白
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("连接状态：\(look.text)")
+        } else {
+            Label {
+                Text(look.text)
+            } icon: {
+                Circle().fill(look.color).frame(width: 8, height: 8)
+            }
+            .labelStyle(.titleAndIcon)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8) // 工具栏会给它包一层玻璃气泡，不留边距的话字贴着边
+            .fixedSize()
+            .accessibilityLabel("连接状态：\(look.text)")
         }
-        Label {
-            Text(text)
-        } icon: {
-            Circle().fill(color).frame(width: 8, height: 8)
-        }
-        .labelStyle(.titleAndIcon)
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8) // 工具栏会给它包一层玻璃气泡，不留边距的话字贴着边
-        .fixedSize()
-        .accessibilityLabel("连接状态：\(text)")
     }
 }
 

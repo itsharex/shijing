@@ -176,7 +176,7 @@ struct RootView: View {
     private func overviewStack(_ session: RemoteSession) -> some View {
         NavigationStack {
             DashboardView(session: session, store: store)
-                .macTitleMenu(store: store, discovery: discovery)
+                .macTitleMenu(session: session, store: store, discovery: discovery)
         }
         .environment(\.isTabActive, tab == .overview)
     }

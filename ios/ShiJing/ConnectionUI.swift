@@ -1,13 +1,39 @@
 import SwiftUI
 
+/// 连接状态对应的颜色与文案，概览标题栏和其它页面的右上角徽标共用。
+struct ConnectionStatusLook {
+    let color: Color
+    let text: String
+    let isLive: Bool
+
+    init(connection: RemoteSession.Connection, held: Bool) {
+        switch connection {
+        case .live:
+            color = .green
+            text = "已连接"
+            isLive = true
+        case .connecting:
+            color = .orange
+            text = "正在连接"
+            isLive = false
+        case .offline:
+            color = held ? .gray : .orange
+            text = held ? "离线模式" : "重新连接中"
+            isLive = false
+        case .unpaired:
+            color = .red
+            text = "未配对"
+            isLive = false
+        }
+    }
+}
+
 extension View {
-    /// 连接的异常状态（正在连接 / 重连中 / 配对失效）才在右上角显示徽标；正常连接时不占位置。
+    /// 右上角常驻连接状态徽标：正常连接时只显示一个小绿点，断开 / 正在连接 / 离线模式 / 配对失效时带状态文字。
     func connectionToolbar(_ session: RemoteSession) -> some View {
         toolbar {
-            if session.offline {
-                ToolbarItem(placement: .primaryAction) {
-                    ConnectionBadge(connection: session.connection, held: session.hold != nil)
-                }
+            ToolbarItem(placement: .primaryAction) {
+                ConnectionBadge(connection: session.connection, held: session.hold != nil)
             }
         }
     }
