@@ -68,11 +68,10 @@ func (a *app) hero(c *ui.Context) {
 
 		if canSlide {
 			ui.Row(c).Absolute().Top(14).Right(16).Gap(5).AlignItems(ui.Center).
-				Padding(5, 10).Radius(14).
-				Material(glass.Glass{Tint: ui.RGBA(0, 0, 0, 0.22)}).
-				Border(1, white.Alpha(0.18)).Children(func() {
-				ui.Icon(c, iconPlay).FontSize(11).TextColor(white.Alpha(0.92))
-				ui.Text(c, "幻灯片").FontSize(11.5).TextColor(white.Alpha(0.92)).SingleLine()
+				Padding(5, 11).Radius(14).
+				Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.18), Interactive: true}).Children(func() {
+				ui.Icon(c, iconPlay).FontSize(11).TextColor(white.Alpha(0.95))
+				ui.Text(c, "幻灯片").FontSize(11.5).TextColor(white.Alpha(0.95)).SingleLine()
 			})
 		}
 
@@ -115,11 +114,9 @@ func (a *app) hero(c *ui.Context) {
 			ui.Row(c).Shrink(0).Gap(10).AlignItems(ui.Center).Children(func() {
 				if len(a.walls.all) > 0 || (a.last != nil && a.last.err == nil) {
 					open := ui.ButtonBase(c).Label("打开壁纸文件夹").Tooltip("在 Finder 中打开壁纸文件夹").
-						Height(40).Padding(0, 14).Radius(10).Center().Gap(6).
-						Background(white.Alpha(0.18)).Border(1, white.Alpha(0.25)).TextColor(white)
-					if open.Hovered() {
-						open.Background(white.Alpha(0.28))
-					}
+						Height(40).Padding(0, 16).Radius(20).Center().Gap(6).Cursor(ui.CursorPointer).
+						Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.22), Interactive: true}).
+						TextColor(white)
 					open.Children(func() {
 						ui.Icon(c, iconFolderOpen).FontSize(15)
 						ui.Text(c, "打开").FontSize(13).SingleLine()
@@ -128,9 +125,23 @@ func (a *app) hero(c *ui.Context) {
 						a.openWallpapers()
 					}
 				}
-				iconButton(c, iconShuffle, "换一批壁纸", true).Height(40).Padding(0, 18).Radius(10).
-					Shadow(0, 4, 14, 0, t.Accent.Alpha(0.45)).
-					Disabled(!a.canRun()).OnClick(a.requestRun)
+				canRun := a.canRun()
+				runBtn := ui.ButtonBase(c).Label("换一批壁纸").
+					Height(40).Padding(0, 20).Radius(20).Center().Gap(7).
+					Material(glass.Glass{Tint: t.Accent, Interactive: canRun}).
+					TextColor(white).Disabled(!canRun)
+				if canRun {
+					runBtn.Cursor(ui.CursorPointer)
+				} else {
+					runBtn.Opacity(0.45)
+				}
+				runBtn.Children(func() {
+					ui.Icon(c, iconShuffle).FontSize(15)
+					ui.Text(c, "换一批壁纸").FontSize(13.5).Bold().SingleLine()
+				})
+				if runBtn.Clicked() {
+					a.requestRun()
+				}
 			})
 		})
 	})

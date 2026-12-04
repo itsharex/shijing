@@ -65,7 +65,7 @@ func pageBg(t *ui.Theme) ui.Color {
 }
 
 // sidebarGlassTheme 为 macOS 26 / 27 液态玻璃侧边栏定制局部主题：
-// 悬停与失焦选中态改用半透明叠色，让下层液态玻璃质感自然透出；圆角同步放大到 10，贴合 macOS 26 / 27 胶囊比例。
+// 悬停与选中态采用柔和半透明叠色，保持液态玻璃通透层次；圆角 10 与外层 16（内边距 6）、窗口 26 形成三级同心圆角。
 // Surface 保留不透明的 sidebarBg，供开启「降低透明度」辅助功能时由 glass.Glass 自动降级使用。
 func sidebarGlassTheme(base *ui.Theme) *ui.Theme {
 	t := *base
@@ -73,12 +73,12 @@ func sidebarGlassTheme(base *ui.Theme) *ui.Theme {
 	t.Surface = sidebarBg(base)
 	if t.Dark {
 		t.SurfaceHover = ui.RGBA(255, 255, 255, 0.08)
-		t.SurfacePressed = ui.RGBA(255, 255, 255, 0.15)
-		t.TextMuted = ui.RGBA(255, 255, 255, 0.62)
+		t.SurfacePressed = ui.RGBA(255, 255, 255, 0.14)
+		t.TextMuted = ui.RGBA(255, 255, 255, 0.60)
 	} else {
-		t.SurfaceHover = ui.RGBA(0, 0, 0, 0.055)
-		t.SurfacePressed = ui.RGBA(0, 0, 0, 0.095)
-		t.TextMuted = ui.RGBA(0, 0, 0, 0.56)
+		t.SurfaceHover = ui.RGBA(0, 0, 0, 0.05)
+		t.SurfacePressed = ui.RGBA(0, 0, 0, 0.085)
+		t.TextMuted = ui.RGBA(0, 0, 0, 0.54)
 	}
 	return &t
 }

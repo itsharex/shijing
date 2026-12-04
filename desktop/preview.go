@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,24 +82,35 @@ func (a *app) jumpKeys(c *ui.Context) bool {
 	return false
 }
 
-// keyButton 是带快捷键标注的按钮：文字后面跟一个小 keycap。icon 可以为 nil。
-func keyButton(c *ui.Context, icon *ui.SVG, label, key string) ui.Element {
-	t := c.Theme()
-	return ui.Button(c, "").Label(label).Tooltip(withKey(label, key)).Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon)
-		}
-		ui.Text(c, label).SingleLine()
+// glassKeyBtn 是沉浸式预览玻璃栏里的胶囊按钮：文字后面跟一个小 keycap。
+func glassKeyBtn(c *ui.Context, label, key, tip string, fg ui.Color) ui.Element {
+	white := ui.RGB(255, 255, 255)
+	btn := ui.ButtonBase(c).Height(32).Padding(0, 11).Radius(16).Row().AlignItems(ui.Center).Gap(6).
+		Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
+	bg := white.Alpha(0.11)
+	if btn.Hovered() {
+		bg = white.Alpha(0.22)
+	}
+	return btn.Background(bg).Children(func() {
+		ui.Text(c, label).FontSize(12.5).TextColor(fg).SingleLine()
 		if key != "" {
-			ui.Text(c, key).FontSize(10.5).TextColor(t.TextMuted).SingleLine().
-				Padding(1, 5).Radius(4).Border(1, hairline(t))
+			ui.Text(c, key).FontSize(10.5).TextColor(fg.Alpha(0.75)).SingleLine().
+				Padding(1, 5).Radius(5).Background(white.Alpha(0.12))
 		}
 	})
 }
 
-// iconOnly 是只有图标的按钮（上一张 / 下一张），无障碍名和提示单独给。
-func iconOnly(c *ui.Context, icon *ui.SVG, label, tip string) ui.Element {
-	return ui.Button(c, "").Label(label).Tooltip(tip).Children(func() { ui.Icon(c, icon) })
+// glassIconBtn 是沉浸式预览里的圆形图标按钮（上一张 / 下一张 / 关闭）。
+func glassIconBtn(c *ui.Context, icon *ui.SVG, label, tip string) ui.Element {
+	white := ui.RGB(255, 255, 255)
+	btn := ui.ButtonBase(c).Size(28, 28).Radius(14).Center().
+		Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
+	if btn.Hovered() {
+		btn.Background(white.Alpha(0.22))
+	}
+	return btn.Children(func() {
+		ui.Icon(c, icon).FontSize(14).TextColor(white.Alpha(0.92))
+	})
 }
 
 // 三种操作的说法要让人一眼看出动不动原图：「移出」只删壁纸文件夹里的那份，「删除原图」才动图库。
@@ -290,9 +302,8 @@ func fitBox(imgW, imgH int, maxW, maxH float32) (w, h float32) {
 	return w, w / ratio
 }
 
-// previewModal 是大图预览：可以翻看壁纸文件夹里的全部图片（←→），直接在这里移出或删除。
+// previewModal 是沉浸式大图预览：无白框直接呈现壁纸，控制栏与页码浮于液态玻璃胶囊中。
 func (a *app) previewModal(c *ui.Context) {
-	t := c.Theme()
 	w := &a.walls
 	if a.preview && (a.previewIdx >= len(w.all) || a.running) {
 		a.preview = false
@@ -312,10 +323,7 @@ func (a *app) previewModal(c *ui.Context) {
 	}
 	vw, vh := c.Size()
 	wasOpen := a.preview
-	modalDialog(c, &a.preview, "壁纸预览", func() {
-		if a.previewIdx >= len(w.all) {
-			return
-		}
+	if a.preview && a.previewIdx < len(w.all) {
 		wall := w.all[a.previewIdx]
 		src := a.wallSource(wall)
 		hasSrc := src != ""
@@ -326,78 +334,111 @@ func (a *app) previewModal(c *ui.Context) {
 		if bmp != nil {
 			iw, ih = bmp.Size()
 		}
-		a.previewKeys(c, wall, hasSrc, canDelete, step)
-		// 图片框和图片同比例；弹层四周留 previewMargin（给顶部窗口拖拽条和红绿灯留出空间），窗口越大图越大，全屏时也铺得开。
-		// 下面的文字、按钮与外层内边距共约占 230，左右内边距共 80
-		boxW, boxH := fitBox(iw, ih, max(vw-2*previewMargin-80, 200), max(vh-2*previewMargin-230, 120))
-		ui.Column(c).Width(min(max(boxW+40, 820), vw-2*previewMargin-40)).Gap(14).Padding(20).AlignItems(ui.Center).
-			HandleInput(func(ev ui.InputEvent) bool { return a.wheelStep(ev, step) }).Children(func() {
-			// 焦点放在图片上而不是第一个按钮上：按钮有焦点时空格 / 回车会按下它，翻页的空格就不灵了
-			box := ui.Box(c).Size(boxW, boxH).Radius(10).Clip().Label("预览图片").Focusable().FocusRing(false).AutoFocus()
-			if bmp == nil {
-				msg := "正在载入…"
-				if _, tried := a.big[wall]; tried {
-					msg = "无法读取这张图片"
-				}
-				box.Background(hairline(t)).Center().Children(func() {
-					ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted)
-				})
-			} else {
-				box.Children(func() {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-				})
-			}
+		white := ui.RGB(255, 255, 255)
+		coral := ui.Hex("#FF6961")
+		warmAccent := ui.Hex("#FFB067")
+		dragH := min(max(c.TitleBar().Height, 36), previewMargin)
 
-			ui.Row(c).AlignSelf(ui.Stretch).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, filepath.Base(wall)).FontSize(13).Bold().SingleLine()
-					sub := "原图：无记录（由旧版本更换）"
-					if src != "" {
-						sub = "原图：" + tildify(src)
+		ui.Overlay(c, func() {
+			back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+				Background(ui.RGBA(10, 10, 14, 0.78)).Modal()
+			if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
+				a.preview = false
+			}
+			back.Children(func() {
+				// 顶部保留与标题栏对齐的窗口拖拽区，不误触关闭预览也不丢失键盘焦点
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(dragH).DragWindow().KeepFocus()
+
+				a.previewKeys(c, wall, hasSrc, canDelete, step)
+				// 沉浸式无白框布局：图片占比更大，底部液态玻璃操作栏约占 116pt
+				maxW := max(vw-2*previewMargin, 240)
+				maxH := max(vh-2*previewMargin-124, 140)
+				boxW, boxH := fitBox(iw, ih, maxW, maxH)
+				barW := min(max(boxW, 760), maxW)
+
+				dlg := ui.Column(c).Role(ui.RoleDialog).Label("壁纸预览").Gap(14).AlignItems(ui.Center).
+					HandleInput(func(ev ui.InputEvent) bool { return a.wheelStep(ev, step) })
+				_ = dlg.Clicked() // 拦住预览主体内空白处点击，避免穿透到遮罩误关闭
+				dlg.Children(func() {
+					// 1. 无白框壁纸画布 + 右上角悬浮页码/翻页玻璃胶囊
+					//    焦点放在图片上而不是第一个按钮上：按钮有焦点时空格 / 回车会按下它，翻页的空格就不灵了
+					box := ui.Box(c).Size(boxW, boxH).Radius(14).Clip().
+						Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.50)).
+						Label("预览图片").Focusable().FocusRing(false).AutoFocus()
+					if bmp == nil {
+						msg := "正在载入…"
+						if _, tried := a.big[wall]; tried {
+							msg = "无法读取这张图片"
+						}
+						box.Background(ui.RGBA(255, 255, 255, 0.08)).Center().Children(func() {
+							ui.Text(c, msg).FontSize(12.5).TextColor(white.Alpha(0.75))
+						})
+					} else {
+						box.Children(func() {
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+						})
 					}
-					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Tooltip(src)
-				})
-				if a.jumpBuf != "" {
-					ui.Text(c, fmt.Sprintf("跳到第 %s 张 ↩", a.jumpBuf)).FontSize(12).Bold().TextColor(t.Accent).
-						Tooltip("回车跳过去，⌫ 删一位，Esc 放弃")
-				} else {
-					ui.Text(c, fmt.Sprintf("%d / %d", a.previewIdx+1, len(w.all))).FontSize(12).TextColor(t.TextMuted).
-						Tooltip("直接输入编号再按回车可以跳到那一张")
-				}
-				iconOnly(c, iconChevronLeft, "上一张", withKey("上一张", a.keyLabel("prev"))+"，⇧空格也行").OnClick(func() { step(-1) })
-				iconOnly(c, iconChevronRight, "下一张", withKey("下一张", a.keyLabel("next"))+"，空格也行").OnClick(func() { step(1) })
-			})
+					box.Children(func() {
+						ui.Row(c).Absolute().Top(12).Right(12).Gap(4).AlignItems(ui.Center).
+							Padding(4, 6).Radius(18).
+							Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.34)}).Children(func() {
+							glassIconBtn(c, iconChevronLeft, "上一张", withKey("上一张", a.keyLabel("prev"))+"，⇧空格也行").OnClick(func() { step(-1) })
+							if a.jumpBuf != "" {
+								ui.Text(c, fmt.Sprintf("跳到第 %s 张 ↩", a.jumpBuf)).FontSize(12).Bold().TextColor(warmAccent).
+									Padding(0, 6).SingleLine().Tooltip("回车跳过去，⌫ 删一位，Esc 放弃")
+							} else {
+								ui.Text(c, fmt.Sprintf("%d / %d", a.previewIdx+1, len(w.all))).FontSize(12).TextColor(white.Alpha(0.92)).
+									Padding(0, 6).SingleLine().Tooltip("直接输入编号再按回车可以跳到那一张")
+							}
+							glassIconBtn(c, iconChevronRight, "下一张", withKey("下一张", a.keyLabel("next"))+"，空格也行").OnClick(func() { step(1) })
+							ui.Box(c).Size(1, 14).Background(white.Alpha(0.22)).Margin(0, 2)
+							glassIconBtn(c, iconX, "关闭预览", "关闭预览（Esc）").OnClick(func() { a.preview = false })
+						})
+					})
 
-			ui.Box(c).AlignSelf(ui.Stretch).Height(1).Background(hairline(t))
-			ui.Row(c).AlignSelf(ui.Stretch).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				keyButton(c, nil, "打开", a.keyLabel("open")).Tooltip(withKey("用默认应用打开", a.keyLabel("open"))).OnClick(func() { a.openPath(wall) })
-				keyButton(c, nil, "显示壁纸", a.keyLabel("reveal_wall")).Tooltip(withKey("在 Finder 中显示这张壁纸（在壁纸文件夹里选中它）", a.keyLabel("reveal_wall"))).OnClick(func() { a.revealPath(wall) })
-				if src != "" {
-					keyButton(c, nil, "显示原图", a.keyLabel("reveal")).Tooltip(withKey("在 Finder 中显示原图（在图库里选中它）", a.keyLabel("reveal"))).OnClick(func() { a.revealSource(src) })
-				}
-				ui.Spacer(c)
-				keyButton(c, nil, actRemove, a.keyLabel("remove")).Tooltip(actRemoveTip).OnClick(func() { a.report(a.removeWallpaper(wall, false)) })
-				if hasSrc {
-					keyButton(c, nil, actExclude, a.keyLabel("exclude")).Tooltip(actExcludeTip).OnClick(func() { a.report(a.removeWallpaper(wall, true)) })
-				}
-				if canDelete {
-					keyButton(c, nil, actDelete, a.keyLabel("delete")).TextColor(t.Danger).Tooltip(actDeleteTip).OnClick(func() { a.askDeleteOriginal(wall) })
-				}
-			})
-			// 只留一句最要紧的；完整说明和键盘用法放在 ⓘ 的提示里（按钮上已经标了快捷键）
-			note := "「移出」不删除原图，可按 ⌘Z 撤销；「删除图库里的原图」不可撤销。"
-			if !hasSrc {
-				note = "这张由旧版本更换，找不到对应的原图，无法删除，只能移出（⌘Z 可以撤销）。"
-			} else if sampleOnly {
-				note = "这张来自仅采样目录，不可删除原图，只能移出或不再选（⌘Z 可撤销移出）。"
-			}
-			ui.Row(c).AlignSelf(ui.Stretch).Gap(6).AlignItems(ui.Center).Children(func() {
-				muted(c, note).Grow(1).Shrink(1).MinWidth(0)
-				ui.Icon(c, iconInfo).FontSize(13).TextColor(t.TextMuted).Label("键盘用法").Tooltip(
-					"「移出」只删除壁纸文件夹里的这一份，图库里的原图保留；「不再选它」还会让以后的采样跳过它。\n" + a.previewKeyHint())
+					// 2. 底部悬浮液态玻璃控制栏：浮在暗化页面之上，用 Regular 磨砂玻璃柔化下层文字，保持前景按钮高对比
+					ui.Column(c).Width(barW).Gap(10).Padding(12, 16).Radius(22).
+						Material(glass.Glass{Tint: ui.RGBA(18, 18, 24, 0.62)}).Children(func() {
+						ui.Row(c).AlignSelf(ui.Stretch).Gap(12).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, filepath.Base(wall)).FontSize(13.5).Bold().TextColor(white).SingleLine()
+								sub := "原图：无记录（由旧版本更换）"
+								if src != "" {
+									sub = "原图：" + tildify(src)
+								}
+								ui.Text(c, sub).FontSize(11.5).TextColor(white.Alpha(0.68)).SingleLine().Tooltip(src)
+							})
+							note := "「移出」不删除原图，可按 ⌘Z 撤销；「删除图库里的原图」不可撤销。"
+							if !hasSrc {
+								note = "这张由旧版本更换，找不到对应的原图，无法删除，只能移出（⌘Z 可以撤销）。"
+							} else if sampleOnly {
+								note = "这张来自仅采样目录，不可删除原图，只能移出或不再选（⌘Z 可撤销移出）。"
+							}
+							ui.Text(c, note).FontSize(11.5).TextColor(white.Alpha(0.62)).SingleLine().Shrink(1)
+							ui.Icon(c, iconInfo).FontSize(13.5).TextColor(white.Alpha(0.70)).Label("键盘用法").Tooltip(
+								"「移出」只删除壁纸文件夹里的这一份，图库里的原图保留；「不再选它」还会让以后的采样跳过它。\n" + a.previewKeyHint())
+						})
+
+						ui.Row(c).AlignSelf(ui.Stretch).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							glassKeyBtn(c, "打开", a.keyLabel("open"), withKey("用默认应用打开", a.keyLabel("open")), white).OnClick(func() { a.openPath(wall) })
+							glassKeyBtn(c, "显示壁纸", a.keyLabel("reveal_wall"), withKey("在 Finder 中显示这张壁纸（在壁纸文件夹里选中它）", a.keyLabel("reveal_wall")), white).OnClick(func() { a.revealPath(wall) })
+							if src != "" {
+								glassKeyBtn(c, "显示原图", a.keyLabel("reveal"), withKey("在 Finder 中显示原图（在图库里选中它）", a.keyLabel("reveal")), white).OnClick(func() { a.revealSource(src) })
+							}
+							ui.Spacer(c)
+							glassKeyBtn(c, actRemove, a.keyLabel("remove"), actRemoveTip, white).OnClick(func() { a.report(a.removeWallpaper(wall, false)) })
+							if hasSrc {
+								glassKeyBtn(c, actExclude, a.keyLabel("exclude"), actExcludeTip, white).OnClick(func() { a.report(a.removeWallpaper(wall, true)) })
+							}
+							if canDelete {
+								glassKeyBtn(c, actDelete, a.keyLabel("delete"), actDeleteTip, coral).OnClick(func() { a.askDeleteOriginal(wall) })
+							}
+						})
+					})
+				})
 			})
 		})
-	})
+	}
 	// 正在输入编号时按 Esc：弹层自己的 Esc 先于里面的快捷键生效，会把预览关掉；这里改成只放弃编号
 	if wasOpen && !a.preview && a.jumpBuf != "" {
 		a.jumpBuf = ""

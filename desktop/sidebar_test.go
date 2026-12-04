@@ -78,11 +78,11 @@ func TestSidebarTopSpace(t *testing.T) {
 		t.Fatalf("旧版侧边栏 topSpace = %v，期望 %v", got, float32(titleBarHeight))
 	}
 
-	// 液态玻璃悬浮侧边栏在窗口模式预留 38（红绿灯底边在侧边栏内部 y=23）
+	// 液态玻璃悬浮侧边栏在窗口模式预留 44（给红绿灯底部留出呼吸感）
 	f.liquidGlassSidebar = true
 	tt2.Frame()
-	if got != 38 {
-		t.Fatalf("悬浮侧边栏窗口模式 topSpace = %v，期望 38", got)
+	if got != 44 {
+		t.Fatalf("悬浮侧边栏窗口模式 topSpace = %v，期望 44", got)
 	}
 
 	// 全屏隐藏红绿灯后收紧顶部留白

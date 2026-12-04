@@ -155,8 +155,7 @@ func (a *app) slideStatusPill(c *ui.Context, idx, total int, inFS bool, hudAlpha
 	}
 	ui.Row(c).Absolute().Top(topY).Right(24).Gap(8).AlignItems(ui.Center).
 		Opacity(hudAlpha).Radius(16).Padding(6, 12).
-		Material(glass.Glass{Tint: ui.RGBA(0, 0, 0, 0.24)}).
-		Border(1, white.Alpha(0.16)).Children(func() {
+		Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.24)}).Children(func() {
 		status := "播放中"
 		if !a.slidePlaying {
 			status = "已暂停"
@@ -167,10 +166,8 @@ func (a *app) slideStatusPill(c *ui.Context, idx, total int, inFS bool, hudAlpha
 }
 
 func (a *app) slideControlBar(c *ui.Context, bar ui.Element, now time.Time, inFS bool) {
-	white := ui.RGB(255, 255, 255)
 	bar.Gap(4).AlignItems(ui.Center).Padding(7, 12).Radius(24).
-		Material(glass.Glass{Tint: ui.RGBA(0, 0, 0, 0.28)}).
-		Border(1, white.Alpha(0.18))
+		Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.28)})
 	a.slideHudHover = bar.Hovered()
 	bar.Children(func() {
 		slideIconBtn(c, iconChevronLeft, "上一张", "上一张（←）", false).OnClick(func() {
@@ -261,8 +258,7 @@ func (a *app) slideInfoCard(c *ui.Context, wall string, now time.Time) {
 	white := ui.RGB(255, 255, 255)
 	infoCard := ui.ButtonBase(c).Absolute().Left(24).Bottom(24).
 		Radius(20).Padding(12, 18).
-		Material(glass.Glass{Tint: ui.RGBA(0, 0, 0, 0.24), Interactive: true}).
-		Border(1, white.Alpha(0.18)).
+		Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.24), Interactive: true}).
 		Cursor(ui.CursorPointer).
 		Label("查看并整理当前壁纸").
 		Tooltip(filepath.Base(wall) + "（点击退出幻灯片并打开大图预览整理）")

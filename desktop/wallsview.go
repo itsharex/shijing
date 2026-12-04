@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -78,25 +79,24 @@ func (a *app) wallsPage(c *ui.Context) {
 	gw := max(200, a.viewW-72)
 	cols := max(2, int((gw+gap)/(browseMinCol+gap)))
 	cellH := (gw - gap*float32(cols-1)) / float32(cols) / stripAspect
-	gridH := a.viewH - a.wallHeadH - 22 - 32 - a.wallBarH
-	if a.wallSelecting {
-		gridH -= 22
-	}
-	gridH = max(160, gridH)
+	gridH := max(160, a.viewH-a.wallHeadH-22-32)
 
 	visMin, visMax := len(list), -1
-	grid := ui.GridView(c, &a.wallGrid, len(list), browseMinCol, cellH, func(i int) {
-		if i < visMin {
-			visMin = i
+	ui.Box(c).Height(gridH).Children(func() {
+		grid := ui.GridView(c, &a.wallGrid, len(list), browseMinCol, cellH, func(i int) {
+			if i < visMin {
+				visMin = i
+			}
+			if i > visMax {
+				visMax = i
+			}
+			a.wallCell(c, list[i], numbers[list[i]])
+		}).Fill()
+		if a.running {
+			grid.Disabled(true).Opacity(0.4).Tooltip("正在更换壁纸，当前显示上一批")
 		}
-		if i > visMax {
-			visMax = i
-		}
-		a.wallCell(c, list[i], numbers[list[i]])
-	}).Height(gridH)
-	if a.running {
-		grid.Disabled(true).Opacity(0.4).Tooltip("正在更换壁纸，当前显示上一批")
-	}
+		a.wallsSelectionBar(c, list)
+	})
 	// 只解码可视区及上下缓冲内的缩略图，避免几千张壁纸全量解码常驻内存
 	if visMax < visMin {
 		visMin, visMax = 0, min(len(list)-1, browseBatch-1)
@@ -113,7 +113,6 @@ func (a *app) wallsPage(c *ui.Context) {
 		}
 	}
 	a.loadBrowseThumbs(list[loadStart:loadEnd], keepSet)
-	a.wallsSelectionBar(c, list)
 }
 
 // wallCell 是壁纸页的一格：缩略图、勾选圈（选择模式下）、右键菜单。
@@ -180,37 +179,48 @@ func selectedBg(selected bool, t *ui.Theme) ui.Color {
 	return ui.RGBA(0, 0, 0, 0.35)
 }
 
-// wallsSelectionBar 是多选时的操作条：全选 / 取消 / 批量移出 / 批量不再选。不做批量删除原图，不可撤销的事一张一张来。
+// wallsSelectionBar 是多选时悬浮在网格底部的液态玻璃操作条：全选 / 取消 / 批量移出 / 批量不再选。
+// 不做批量删除原图，不可撤销的事一张一张来。
 func (a *app) wallsSelectionBar(c *ui.Context, list []string) {
 	if !a.wallSelecting {
 		a.wallBarH = 0
 		return
 	}
+	t := c.Theme()
 	n := len(a.wallSel)
-	bar := panel(c).Row().AlignItems(ui.Center).Gap(10).Padding(10, 14).Children(func() {
-		ui.Text(c, fmt.Sprintf("已选 %d 张", n)).FontSize(13).Bold()
-		ui.Spacer(c)
-		if ui.Button(c, "全选").Tooltip("选中当前筛选出来的全部壁纸").Clicked() {
-			if a.wallSel == nil {
-				a.wallSel = map[string]bool{}
+	tint := ui.RGBA(255, 255, 255, 0.14)
+	if t.Dark {
+		tint = ui.RGBA(0, 0, 0, 0.28)
+	}
+	ui.Row(c).Absolute().Bottom(16).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+		bar := ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(8, 16).Radius(24).
+			Material(glass.Glass{Tint: tint})
+		_ = bar.Clicked() // 拦住操作条空白处点击，避免穿透到下方壁纸格
+		bar.Children(func() {
+			ui.Text(c, fmt.Sprintf("已选 %d 张", n)).FontSize(13).Bold().Padding(0, 4, 0, 2)
+			ui.Box(c).Size(1, 16).Background(hairline(t)).Margin(0, 2)
+			if ui.Button(c, "全选").Tooltip("选中当前筛选出来的全部壁纸").Clicked() {
+				if a.wallSel == nil {
+					a.wallSel = map[string]bool{}
+				}
+				for _, p := range list {
+					a.wallSel[p] = true
+				}
 			}
-			for _, p := range list {
-				a.wallSel[p] = true
+			if ui.Button(c, "取消").Clicked() {
+				a.endWallSelection()
 			}
-		}
-		if ui.Button(c, "取消").Clicked() {
-			a.endWallSelection()
-		}
-		remove := ui.Button(c, fmt.Sprintf("移出 %d 张", n)).Disabled(n == 0)
-		if remove.Clicked() {
-			a.removeSelectedWalls(false)
-		}
-		exclude := ui.Button(c, fmt.Sprintf("不再选 %d 张", n)).Disabled(n == 0)
-		if exclude.Clicked() {
-			a.removeSelectedWalls(true)
-		}
+			remove := ui.Button(c, fmt.Sprintf("移出 %d 张", n)).Disabled(n == 0)
+			if remove.Clicked() {
+				a.removeSelectedWalls(false)
+			}
+			exclude := ui.Button(c, fmt.Sprintf("不再选 %d 张", n)).Disabled(n == 0)
+			if exclude.Clicked() {
+				a.removeSelectedWalls(true)
+			}
+		})
+		a.wallBarH = bar.LayoutBounds().H
 	})
-	a.wallBarH = bar.LayoutBounds().H
 }
 
 // toggleWallSel 勾选 / 取消勾选一张。
