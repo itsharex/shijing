@@ -9,8 +9,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.4.49" # 与桌面端 desktop/mygo.json 的 version 一致
-    CURRENT_PROJECT_VERSION: "49"
+    MARKETING_VERSION: "0.4.50" # 与桌面端 desktop/mygo.json 的 version 一致
+    CURRENT_PROJECT_VERSION: "50"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
   configs:
