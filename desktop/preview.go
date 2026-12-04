@@ -312,7 +312,7 @@ func (a *app) previewModal(c *ui.Context) {
 	}
 	vw, vh := c.Size()
 	wasOpen := a.preview
-	ui.Modal(c, &a.preview, func() {
+	modalDialog(c, &a.preview, "壁纸预览", func() {
 		if a.previewIdx >= len(w.all) {
 			return
 		}
@@ -327,9 +327,9 @@ func (a *app) previewModal(c *ui.Context) {
 			iw, ih = bmp.Size()
 		}
 		a.previewKeys(c, wall, hasSrc, canDelete, step)
-		// 图片框和图片同比例；弹层四周留 previewMargin（别压到红绿灯），窗口越大图越大，全屏时也铺得开。
-		// 下面的文字和按钮约占 190，左右内边距 40
-		boxW, boxH := fitBox(iw, ih, vw-2*previewMargin-40, vh-2*previewMargin-190)
+		// 图片框和图片同比例；弹层四周留 previewMargin（给顶部窗口拖拽条和红绿灯留出空间），窗口越大图越大，全屏时也铺得开。
+		// 下面的文字、按钮与外层内边距共约占 230，左右内边距共 80
+		boxW, boxH := fitBox(iw, ih, max(vw-2*previewMargin-80, 200), max(vh-2*previewMargin-230, 120))
 		ui.Column(c).Width(min(max(boxW+40, 760), vw-2*previewMargin)).Gap(14).Padding(20).AlignItems(ui.Center).
 			HandleInput(func(ev ui.InputEvent) bool { return a.wheelStep(ev, step) }).Children(func() {
 			// 焦点放在图片上而不是第一个按钮上：按钮有焦点时空格 / 回车会按下它，翻页的空格就不灵了
@@ -397,7 +397,7 @@ func (a *app) previewModal(c *ui.Context) {
 					"「移出」只删除壁纸文件夹里的这一份，图库里的原图保留；「不再选它」还会让以后的采样跳过它。\n" + a.previewKeyHint())
 			})
 		})
-	}).Label("壁纸预览")
+	})
 	// 正在输入编号时按 Esc：弹层自己的 Esc 先于里面的快捷键生效，会把预览关掉；这里改成只放弃编号
 	if wasOpen && !a.preview && a.jumpBuf != "" {
 		a.jumpBuf = ""

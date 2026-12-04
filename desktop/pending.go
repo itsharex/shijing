@@ -223,7 +223,7 @@ func (a *app) pendingModal(c *ui.Context) {
 		a.pendingShown = false
 		return
 	}
-	ui.Modal(c, &a.pendingShown, func() {
+	modalDialog(c, &a.pendingShown, "待删除的原图", func() {
 		ui.Column(c).Width(520).Gap(12).Padding(20).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconClock).FontSize(16)
@@ -256,5 +256,5 @@ func (a *app) pendingModal(c *ui.Context) {
 				ui.Button(c, "关闭").OnClick(func() { a.pendingShown = false })
 			})
 		})
-	}).Label("待删除的原图")
+	})
 }

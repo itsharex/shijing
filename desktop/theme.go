@@ -162,6 +162,37 @@ func helpDot(c *ui.Context, title, desc string) ui.Element {
 	return d
 }
 
+// modalDialog 在全窗半透明遮罩上居中显示弹层，并在窗口顶部保留窗口拖拽区：
+// 弹层打开时拖动窗口顶部（红绿灯右侧整条区域）仍可移动窗口、双击缩放，且不会误触关闭弹层；
+// 点击拖拽区以外的遮罩或按 Esc 关闭弹层。
+func modalDialog(c *ui.Context, open *bool, label string, fn func()) ui.Element {
+	if !*open {
+		return ui.Element{}
+	}
+	t := c.Theme()
+	vw, vh := c.Size()
+	dragH := min(max(c.TitleBar().Height, 36), previewMargin)
+	var panel ui.Element
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Background(ui.RGBA(0, 0, 0, 0.4)).Modal()
+		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
+			*open = false
+		}
+		back.Children(func() {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(dragH).DragWindow().KeepFocus()
+			panel = ui.Box(c).Role(ui.RoleDialog).Label(label).
+				Padding(t.Space(5)).Gap(t.Space(3)).Radius(t.Space(2.5)).
+				Background(t.Background).
+				MaxWidth(vw - t.Space(10)).MaxHeight(max(vh-2*dragH, 120)).
+				Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3))
+			_ = panel.Clicked() // 拦截弹层内空白处点击，防止穿透到遮罩误关闭
+			panel.Children(fn)
+		})
+	})
+	return panel
+}
+
 // group 是一个设置分组：标题、白底卡片、每行之间一条分隔线。
 // footnote 放在标题旁边的小问号里，不占页面高度。
 func group(c *ui.Context, title, footnote string, rows ...func()) {

@@ -75,7 +75,7 @@ func (a *app) renameModal(c *ui.Context) {
 	if !a.renameOpen {
 		return
 	}
-	ui.Modal(c, &a.renameOpen, func() {
+	modalDialog(c, &a.renameOpen, "重命名手机", func() {
 		ui.Column(c).Width(360).Gap(12).Padding(20).Children(func() {
 			ui.Text(c, "重命名手机").FontSize(15).Bold()
 			muted(c, "这个名字只在这里显示，用来区分几台手机和平板，手机上不用重新配对。")
@@ -95,7 +95,7 @@ func (a *app) renameModal(c *ui.Context) {
 				})
 			})
 		})
-	}).Label("重命名手机")
+	})
 }
 
 // openQRPair 生成一个配对请求并把二维码显示出来：手机扫一扫就完成配对（配对码就在二维码里），
@@ -155,7 +155,7 @@ func (a *app) qrPairModal(c *ui.Context) {
 		}
 		return
 	}
-	ui.Modal(c, &a.qrOpen, func() {
+	modalDialog(c, &a.qrOpen, "扫码配对", func() {
 		ui.Column(c).Width(380).Gap(12).Padding(24).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "扫码配对").FontSize(17).Bold()
 			ui.Image(c, a.qrBitmap).Size(220, 220).Label("配对二维码")
@@ -163,7 +163,7 @@ func (a *app) qrPairModal(c *ui.Context) {
 			ui.Text(c, "或者手动输入配对码 "+spacedCode(a.qrCode)).FontSize(13)
 			muted(c, "2 分钟内有效").TextAlign(ui.Center)
 		})
-	}).Label("扫码配对")
+	})
 }
 
 // pairModal 是手机请求配对时弹出的配对码。点「拒绝」或 Esc 取消这次配对。
@@ -180,7 +180,7 @@ func (a *app) pairModal(c *ui.Context) {
 		a.pairCode, a.pairOpen = code, true
 	}
 	t := c.Theme()
-	ui.Modal(c, &a.pairOpen, func() {
+	modalDialog(c, &a.pairOpen, "手机配对", func() {
 		ui.Column(c).Width(380).Gap(14).Padding(24).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconPhone).FontSize(30).TextColor(t.Accent)
 			ui.Text(c, fmt.Sprintf("「%s」请求遥控拾景", dev)).FontSize(15).Bold().TextAlign(ui.Center)
@@ -189,7 +189,7 @@ func (a *app) pairModal(c *ui.Context) {
 			muted(c, "2 分钟内有效").TextAlign(ui.Center)
 			ui.Button(c, "拒绝").OnClick(func() { a.pairOpen = false })
 		})
-	}).Label("手机配对")
+	})
 	if !a.pairOpen {
 		a.remote.cancelPair()
 		a.pairCode = ""

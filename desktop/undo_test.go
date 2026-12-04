@@ -194,3 +194,48 @@ func TestPreviewJumpClearedByShortcut(t *testing.T) {
 	}
 }
 
+// 预览弹层打开时，窗口顶部区域应留作窗口拖动区（点击不关闭预览、不丢焦点），点击下方遮罩才关闭预览。
+func TestPreviewModalTopDragStrip(t *testing.T) {
+	f, tt, _, _ := previewFixture(t, "d-a.jpg", "d-b.jpg")
+	tt.SetTitleBar(ui.TitleBar{Height: 66})
+	tt.Frame()
+
+	dlg, ok := tt.AccessByRole(ui.RoleDialog, "壁纸预览")
+	if !ok {
+		t.Fatalf("应存在壁纸预览弹层")
+	}
+	if dlg.Bounds.Y < previewMargin-1 {
+		t.Errorf("预览弹层顶边 Y=%.1f 压入顶部拖动区（previewMargin=%d）", dlg.Bounds.Y, previewMargin)
+	}
+
+	// 点击窗口顶部拖动区：不应关闭预览，且焦点保持在预览图片上，空格仍可翻页
+	tt.ClickAt(400, 20)
+	tt.Frame()
+	if !f.preview {
+		t.Fatalf("点击窗口顶部拖动区不应关闭预览")
+	}
+	if !tt.Focused("预览图片") {
+		t.Errorf("点击顶部拖动区后应保留焦点在预览图片上")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if f.previewIdx != 1 {
+		t.Errorf("点击拖动区后按空格应仍可翻页，实际 idx=%d", f.previewIdx)
+	}
+
+	// 点击弹层卡片内部空白区：不应关闭预览
+	tt.ClickAt(dlg.Bounds.X+8, dlg.Bounds.Y+8)
+	tt.Frame()
+	if !f.preview {
+		t.Fatalf("点击弹层卡片内部不应关闭预览")
+	}
+
+	// 点击顶部拖动区以下的暗色遮罩区域：应关闭预览
+	tt.ClickAt(10, 300)
+	tt.Frame()
+	if f.preview {
+		t.Fatalf("点击暗色遮罩区域应关闭预览")
+	}
+}
+
+

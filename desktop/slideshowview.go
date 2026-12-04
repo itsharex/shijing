@@ -122,7 +122,7 @@ func (a *app) slideshowOverlay(c *ui.Context) {
 
 		// 非系统全屏时顶部留拖动条，方便窗口模式下移动位置
 		if !inFS {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(max(c.TitleBar().Height, 28)).DragWindow()
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(max(c.TitleBar().Height, 28)).DragWindow().KeepFocus()
 		}
 
 		// 3. 自动隐藏的右上角页码胶囊与底部液态玻璃控制条
