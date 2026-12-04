@@ -3,12 +3,20 @@ import Foundation
 /// Application Support/拾景 下各子目录的约定：位置、建目录、排除出备份都从这里取，
 /// 别在 ImageStore / OfflineStore 里各写一份。
 enum AppSupport {
+    /// 缓存 Application Support/拾景 根目录，避免热路径反复调用 FileManager.url(..., create: true)。
+    private static let rootURL: URL? = {
+        guard let base = try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) else { return nil }
+        return base.appending(path: "拾景", directoryHint: .isDirectory)
+    }()
+
     /// Application Support/拾景/<sub>。只算路径，不建目录。
     static func path(_ sub: String) -> URL? {
-        let fm = FileManager.default
-        guard let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                     appropriateFor: nil, create: true) else { return nil }
-        return base.appending(path: "拾景/" + sub, directoryHint: .isDirectory)
+        rootURL?.appending(path: sub, directoryHint: .isDirectory)
     }
 
     /// 建好目录，并排除出 iCloud / 电脑备份（这里可能有十几 GB 的图）。

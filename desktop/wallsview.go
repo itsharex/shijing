@@ -68,11 +68,8 @@ func (a *app) wallsPage(c *ui.Context) {
 		a.endWallSelection()
 	}
 
-	// 编号按 all 的完整顺序算：和大图预览的「N / 总数」、数字键跳转对得上（筛选后也不变）
-	numbers := make(map[string]int, len(a.walls.all))
-	for i, p := range a.walls.all {
-		numbers[p] = i + 1
-	}
+	// 编号按 all 的完整顺序算（已随 wallFolders 缓存）：和大图预览的「N / 总数」、数字键跳转对得上
+	numbers := a.walls.indexByPath
 
 	// 网格占满窗口剩下的高度，自己滚动；行高按这一帧的宽度算（和 GridView 的列宽同一套算法）
 	gap := c.Theme().Space(2)
@@ -240,12 +237,13 @@ func (a *app) pruneWallSel() {
 	if len(a.wallSel) == 0 {
 		return
 	}
-	live := make(map[string]bool, len(a.walls.all))
-	for _, p := range a.walls.all {
-		live[p] = true
+	idx := a.walls.indexByPath
+	if idx == nil {
+		a.wallFolders()
+		idx = a.walls.indexByPath
 	}
 	for p := range a.wallSel {
-		if !live[p] {
+		if idx[p] == 0 {
 			delete(a.wallSel, p)
 		}
 	}
@@ -333,36 +331,53 @@ func (a *app) wallsFilterBar(c *ui.Context, folders []string, counts map[string]
 	})
 }
 
-// filteredWalls 是按搜索词和目录筛选后的壁纸，保持 all 的顺序。搜索按文件名、不区分大小写。
+// filteredWalls 是按搜索词和目录筛选后的壁纸，保持 all 的顺序。搜索按文件名、不区分大小写，结果按条件缓存。
 func (a *app) filteredWalls() []string {
+	w := &a.walls
 	q := strings.ToLower(strings.TrimSpace(a.wallQuery))
 	if q == "" && a.wallFolder == "" {
-		return a.walls.all
+		return w.all
 	}
-	out := make([]string, 0, len(a.walls.all))
-	for _, p := range a.walls.all {
+	rev := w.cachedRev()
+	if w.filterRev == rev && w.filterSrcLen == len(w.sources) && w.filterQuery == q && w.filterFolder == a.wallFolder {
+		return w.filterList
+	}
+	if w.folderByPath == nil || w.folderRev != rev || w.folderSrcLen != len(w.sources) {
+		a.wallFolders()
+	}
+	out := make([]string, 0, len(w.all))
+	for _, p := range w.all {
 		if q != "" && !strings.Contains(strings.ToLower(filepath.Base(p)), q) {
 			continue
 		}
-		if a.wallFolder != "" && a.wallFolderOf(p) != a.wallFolder {
+		if a.wallFolder != "" && w.folderByPath[p] != a.wallFolder {
 			continue
 		}
 		out = append(out, p)
 	}
+	w.filterRev = rev
+	w.filterSrcLen = len(w.sources)
+	w.filterQuery = q
+	w.filterFolder = a.wallFolder
+	w.filterList = out
 	return out
 }
 
-// wallFolders 列出壁纸按原图目录分组的目录名和张数（筛选菜单用），按列表指纹缓存。
+// wallFolders 列出壁纸按原图目录分组的目录名和张数（筛选菜单用），并一并缓存编号和目录映射。
 func (a *app) wallFolders() ([]string, map[string]int) {
 	w := &a.walls
 	rev := w.cachedRev()
-	if w.folderRev == rev && w.folderSrcLen == len(w.sources) && w.folderCounts != nil {
+	if w.folderRev == rev && w.folderSrcLen == len(w.sources) && w.folderCounts != nil && w.indexByPath != nil && w.folderByPath != nil {
 		return w.folders, w.folderCounts
 	}
 	counts := map[string]int{}
+	byPath := make(map[string]string, len(w.all))
+	idxByPath := make(map[string]int, len(w.all))
 	var folders []string
-	for _, p := range w.all {
+	for i, p := range w.all {
+		idxByPath[p] = i + 1
 		f := a.wallFolderOf(p)
+		byPath[p] = f
 		if counts[f] == 0 {
 			folders = append(folders, f)
 		}
@@ -373,6 +388,8 @@ func (a *app) wallFolders() ([]string, map[string]int) {
 	w.folderSrcLen = len(w.sources)
 	w.folders = folders
 	w.folderCounts = counts
+	w.folderByPath = byPath
+	w.indexByPath = idxByPath
 	return folders, counts
 }
 

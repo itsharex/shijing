@@ -341,11 +341,11 @@ extension RemoteSession {
     /// refresh 为 false 时先不在本地重新拉列表（多选批量整理时最后只拉一次）；
     /// records 也是这样：批量整理时每张都刷一遍记录缓存，几十张就是几十次三个请求。
     @discardableResult
-    func removeWallpaper(_ w: Wallpaper, exclude: Bool, refresh: Bool = true, records: Bool = true) async -> Bool {
-        await wallAct(w, kind: exclude ? .exclude : .remove, refresh: refresh, records: records) { try await $0.removeWallpaper(w.name, exclude: exclude) }
+    func removeWallpaper(_ w: Wallpaper, exclude: Bool, refresh: Bool = true, records: Bool = true, save: Bool = true) async -> Bool {
+        await wallAct(w, kind: exclude ? .exclude : .remove, refresh: refresh, records: records, save: save) { try await $0.removeWallpaper(w.name, exclude: exclude) }
     }
 
-    /// 一次整理多张（「全部壁纸」页多选）：在线时逐张调接口、最后拉一次列表；
+    /// 一次整理多张（「全部壁纸」页多选）：在线时逐张调接口、最后合并写盘并拉一次列表；
     /// 离线时合并入队并只写一次盘和快照。返回成功处理或登记的张数。
     @discardableResult
     func removeWallpapers(_ items: [Wallpaper], exclude: Bool) async -> Int {
@@ -363,9 +363,10 @@ extension RemoteSession {
         var done = 0
         for w in items {
             if Task.isCancelled { break }
-            guard await removeWallpaper(w, exclude: exclude, refresh: false, records: false) else { break }
+            guard await removeWallpaper(w, exclude: exclude, refresh: false, records: false, save: false) else { break }
             done += 1
         }
+        if done > 0 { remember(wallsChanged: true) }
         if !offline { await refreshWalls() }
         if done > 0 { Task { await refreshRecordsCache() } }
         return done
@@ -390,7 +391,7 @@ extension RemoteSession {
         return ok
     }
 
-    private func wallAct(_ w: Wallpaper, kind: OfflineAction.Kind, refresh: Bool = true, records: Bool = true, _ op: (APIClient) async throws -> RemoteState) async -> Bool {
+    private func wallAct(_ w: Wallpaper, kind: OfflineAction.Kind, refresh: Bool = true, records: Bool = true, save: Bool = true, _ op: (APIClient) async throws -> RemoteState) async -> Bool {
         acting = w.name
         defer { acting = nil }
         #if DEBUG
@@ -407,7 +408,7 @@ extension RemoteSession {
             state = try await op(client())
             // 先在本地去掉，不用等重新拉列表
             walls.removeAll { $0.name == w.name }
-            remember(wallsChanged: true)
+            if save { remember(wallsChanged: true) }
             if refresh { await refreshWalls() }
             // 删除记录 / 不再选名单变了：顺手更新手机上存的那份，断了也能看
             if records { Task { await refreshRecordsCache() } }

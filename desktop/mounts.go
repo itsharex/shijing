@@ -107,7 +107,12 @@ func probeMount(stat func(string) bool, d string) mountState {
 
 func (a *app) unmountedCount() int {
 	n := 0
-	for _, d := range a.allDirs() {
+	for _, d := range a.cfg.FilterAndSampleDirs {
+		if s := a.mountStateOf(d); s == mountMissing || s == mountSlow {
+			n++
+		}
+	}
+	for _, d := range a.cfg.SampleOnlyDirs {
 		if s := a.mountStateOf(d); s == mountMissing || s == mountSlow {
 			n++
 		}
@@ -116,7 +121,12 @@ func (a *app) unmountedCount() int {
 }
 
 func (a *app) checkingMounts() bool {
-	for _, d := range a.allDirs() {
+	for _, d := range a.cfg.FilterAndSampleDirs {
+		if a.mountStateOf(d) == mountUnknown {
+			return true
+		}
+	}
+	for _, d := range a.cfg.SampleOnlyDirs {
 		if a.mountStateOf(d) == mountUnknown {
 			return true
 		}

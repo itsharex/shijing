@@ -124,6 +124,7 @@ func RunPipeline(cfg Config, paths Paths, rep Reporter, r *rand.Rand) (Summary, 
 		PreferUnseen:       cfg.PreferUnseen,
 		Excluded:           cfg.Excluded,
 		Rejected:           sum.Sort.Remaining,
+		preScanned:         sum.Sort.scanned,
 	}, rep, r)
 	if err != nil {
 		sum.Elapsed = time.Since(start)

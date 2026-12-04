@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -13,14 +14,154 @@ import (
 // deletedShown 是删除记录页最多列出多少条（更早的在日志文件里）。
 const deletedShown = 500
 
+type deletedRowKind int
+
+const (
+	delRowHeader deletedRowKind = iota
+	delRowEntry
+	delRowFooter
+)
+
+type deletedListRow struct {
+	kind       deletedRowKind
+	day        string
+	dayLabel   string
+	groupCount int
+	closed     bool
+	rec        core.DeleteRecord
+	base       string
+	dir        string
+	dirDisplay string
+	hhmm       string
+	firstInGrp bool
+	lastInGrp  bool
+	footerText string
+}
+
+// deletedViewCache 缓存删除记录页的分类统计与扁平化行视图，避免每帧重复统计、按天分组和格式化路径。
+type deletedViewCache struct {
+	valid      bool
+	exists     bool
+	size       int64
+	mod        int64
+	recLen     int
+	filter     bool
+	manual     bool
+	closedSeq  uint64
+	home       string
+	year       int
+	byFilter   int
+	byManual   int
+	latestText string
+	rows       []deletedListRow
+}
+
+func (a *app) deletedViewRows(recs []core.DeleteRecord) *deletedViewCache {
+	now := time.Now()
+	home, _ := os.UserHomeDir()
+	c := &a.delView
+	modNano := a.delCache.mod.UnixNano()
+	if c.valid && c.exists == a.delCache.exists && c.size == a.delCache.size && c.mod == modNano &&
+		c.recLen == len(recs) && c.filter == a.delFilter && c.manual == a.delManual &&
+		c.closedSeq == a.delClosedSeq && c.home == home && c.year == now.Year() {
+		return c
+	}
+	byFilter, manual := core.CountDeletions(recs)
+	latest := ""
+	if len(recs) > 0 {
+		latest = fmt.Sprintf("共 %s 张 · 最近一次 %s", humanCount(len(recs)), recs[0].At.Format("2006年1月2日 15:04"))
+	}
+	shownRecs := recs
+	if a.delFilter || a.delManual {
+		shownRecs = make([]core.DeleteRecord, 0, len(recs))
+		for _, r := range recs {
+			if (r.Manual() && a.delManual) || (!r.Manual() && a.delFilter) {
+				shownRecs = append(shownRecs, r)
+			}
+		}
+	}
+	shown := shownRecs[:min(len(shownRecs), deletedShown)]
+	rows := make([]deletedListRow, 0, len(shown)+16)
+	for start := 0; start < len(shown); {
+		day := shown[start].At.Format("2006-01-02")
+		end := start
+		for end < len(shown) && shown[end].At.Format("2006-01-02") == day {
+			end++
+		}
+		grp := shown[start:end]
+		closed := a.delClosed[day]
+		rows = append(rows, deletedListRow{
+			kind:       delRowHeader,
+			day:        day,
+			dayLabel:   formatDayHeading(grp[0].At, now),
+			groupCount: len(grp),
+			closed:     closed,
+		})
+		if !closed {
+			for i, r := range grp {
+				dir := filepath.Dir(r.Path)
+				rows = append(rows, deletedListRow{
+					kind:       delRowEntry,
+					rec:        r,
+					base:       filepath.Base(r.Path),
+					dir:        dir,
+					dirDisplay: tildify(dir),
+					hhmm:       r.At.Format("15:04"),
+					firstInGrp: i == 0,
+					lastInGrp:  i == len(grp)-1,
+				})
+			}
+		}
+		start = end
+	}
+	if rest := len(shownRecs) - len(shown); rest > 0 {
+		rows = append(rows, deletedListRow{
+			kind:       delRowFooter,
+			footerText: fmt.Sprintf("还有 %d 条更早的记录，在日志文件里", rest),
+		})
+	}
+	*c = deletedViewCache{
+		valid:      true,
+		exists:     a.delCache.exists,
+		size:       a.delCache.size,
+		mod:        modNano,
+		recLen:     len(recs),
+		filter:     a.delFilter,
+		manual:     a.delManual,
+		closedSeq:  a.delClosedSeq,
+		home:       home,
+		year:       now.Year(),
+		byFilter:   byFilter,
+		byManual:   manual,
+		latestText: latest,
+		rows:       rows,
+	}
+	return c
+}
+
 // deletedPage 列出删除日志里的记录：删掉的是 NAS 上的原图、不可撤销，需要能回头查删了什么、在哪、为什么。
 // 顶上两个标签可以只看筛选删的、只看手动删的（也能都选，等于全看），每天的记录点标题能收起来。
 func (a *app) deletedPage(c *ui.Context) {
 	t := c.Theme()
 	recs := a.deleteRecords()
-	pageHeader(c, "删除记录", "筛选和手动删除的原图都记在这里。删除不可撤销，需要恢复时按路径到备份里找。", func() {
-		iconButton(c, iconExternal, "显示日志文件", false).OnClick(func() { a.openPath(filepath.Dir(a.paths.DeleteLog)) })
+	head := ui.Column(c).Gap(22).Children(func() {
+		pageHeader(c, "删除记录", "筛选和手动删除的原图都记在这里。删除不可撤销，需要恢复时按路径到备份里找。", func() {
+			iconButton(c, iconExternal, "显示日志文件", false).OnClick(func() { a.openPath(filepath.Dir(a.paths.DeleteLog)) })
+		})
+		if len(recs) == 0 {
+			return
+		}
+		vm := a.deletedViewRows(recs)
+		// 两个类型标签（点一下只看这类，再点取消）+ 数量和最近一次
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			a.delTypeChip(c, "筛选删除", vm.byFilter, &a.delFilter, "筛选时按规则删除的（竖屏、接近正方形、分辨率不足）")
+			a.delTypeChip(c, "手动删除", vm.byManual, &a.delManual, "在预览、右键菜单或手机上点击「删除图库里的原图」删除的")
+			ui.Spacer(c)
+			muted(c, vm.latestText)
+		})
 	})
+	a.delHeadH = head.LayoutBounds().H
+
 	if len(recs) == 0 {
 		panel(c).Children(func() {
 			ui.Column(c).Height(120).Center().Gap(6).Children(func() {
@@ -31,55 +172,35 @@ func (a *app) deletedPage(c *ui.Context) {
 		return
 	}
 
-	// 两个类型标签（点一下只看这类，再点取消）+ 数量和最近一次
-	byFilter, manual := core.CountDeletions(recs)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		a.delTypeChip(c, "筛选删除", byFilter, &a.delFilter, "筛选时按规则删除的（竖屏、接近正方形、分辨率不足）")
-		a.delTypeChip(c, "手动删除", manual, &a.delManual, "在预览、右键菜单或手机上点击「删除图库里的原图」删除的")
-		ui.Spacer(c)
-		muted(c, fmt.Sprintf("共 %s 张 · 最近一次 %s", humanCount(len(recs)), recs[0].At.Format("2006年1月2日 15:04")))
-	})
-
-	shownRecs := recs
-	if a.delFilter || a.delManual {
-		shownRecs = nil
-		for _, r := range recs {
-			if (r.Manual() && a.delManual) || (!r.Manual() && a.delFilter) {
-				shownRecs = append(shownRecs, r)
-			}
-		}
-		if len(shownRecs) == 0 {
-			panel(c).Children(func() {
-				ui.Column(c).Height(96).Center().Children(func() { muted(c, "没有符合筛选的记录。") })
-			})
-			return
-		}
+	vm := a.deletedViewRows(recs)
+	if len(vm.rows) == 0 {
+		panel(c).Children(func() {
+			ui.Column(c).Height(96).Center().Children(func() { muted(c, "没有符合筛选的记录。") })
+		})
+		return
 	}
 
-	now := time.Now()
-	shown := shownRecs[:min(len(shownRecs), deletedShown)]
-	for start := 0; start < len(shown); {
-		day := shown[start].At.Format("2006-01-02")
-		end := start
-		for end < len(shown) && shown[end].At.Format("2006-01-02") == day {
-			end++
-		}
-		group := shown[start:end]
-		dayLabel := formatDayHeading(group[0].At, now)
-		closed := a.delClosed[day]
-		c.Key(day)
-		ui.Column(c).Gap(8).Children(func() {
+	listH := max(240, a.viewH-a.delHeadH-22-32)
+	ui.List(c, &a.delList, len(vm.rows), func(i int) {
+		it := vm.rows[i]
+		switch it.kind {
+		case delRowHeader:
+			topPad := float32(14)
+			if i == 0 {
+				topPad = 0
+			}
+			closed := it.closed
 			state := "点击收起"
 			if closed {
 				state = "点击展开"
 			}
-			// ToggleBase 就是「能点、能按空格」的一行，样子自己画：箭头方向随 a.delClosed 变化
-			head := ui.ToggleBase(c, &closed).Row().Gap(8).AlignItems(ui.Center).Padding(0, 4).
-				Cursor(ui.CursorPointer).
-				Label(fmt.Sprintf("%s，%d 张，%s", dayLabel, len(group), state))
+			c.Key("day:" + it.day)
+			head := ui.ToggleBase(c, &closed).Row().Gap(8).AlignItems(ui.Center).
+				Padding(topPad, 4, 8, 4).Cursor(ui.CursorPointer).
+				Label(fmt.Sprintf("%s，%d 张，%s", it.dayLabel, it.groupCount, state))
 			head.Children(func() {
-				ui.Text(c, dayLabel).FontSize(13).Bold()
-				ui.Text(c, fmt.Sprintf("%d 张", len(group))).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, it.dayLabel).FontSize(13).Bold()
+				ui.Text(c, fmt.Sprintf("%d 张", it.groupCount)).FontSize(12).TextColor(t.TextMuted)
 				ui.Spacer(c)
 				icon := iconChevronDown
 				if closed {
@@ -87,27 +208,20 @@ func (a *app) deletedPage(c *ui.Context) {
 				}
 				ui.Icon(c, icon).FontSize(13).TextColor(t.TextMuted)
 			})
-			if closed != a.delClosed[day] {
+			if closed != it.closed {
 				if a.delClosed == nil {
 					a.delClosed = map[string]bool{}
 				}
-				a.delClosed[day] = closed
+				a.delClosed[it.day] = closed
+				a.delClosedSeq++
 			}
-			if closed {
-				return
-			}
-			panel(c).Padding(4, 0).Children(func() {
-				for i, r := range group {
-					c.Key(i)
-					a.deletedRow(c, r)
-				}
-			})
-		})
-		start = end
-	}
-	if rest := len(shownRecs) - len(shown); rest > 0 {
-		muted(c, fmt.Sprintf("还有 %d 条更早的记录，在日志文件里", rest)).Padding(0, 4)
-	}
+		case delRowEntry:
+			c.Key(i)
+			a.deletedListItem(c, it)
+		case delRowFooter:
+			muted(c, it.footerText).Padding(12, 4, 4, 4)
+		}
+	}).Height(listH)
 }
 
 // delTypeChip 是删除记录页的一个类型标签：点一下（或聚焦后按空格）只看这类，再点取消；两个都关着等于全部。
@@ -125,30 +239,49 @@ func (a *app) delTypeChip(c *ui.Context, title string, n int, on *bool, tip stri
 	})
 }
 
-func (a *app) deletedRow(c *ui.Context, r core.DeleteRecord) {
+func (a *app) deletedListItem(c *ui.Context, it deletedListRow) {
 	t := c.Theme()
-	dir := filepath.Dir(r.Path)
-	row := ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(7, 14)
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item("在 Finder 中打开所在文件夹").Chosen() {
-			a.openSourceDir(dir)
+	topPad, botPad := float32(7), float32(7)
+	if it.firstInGrp {
+		topPad = 11
+	}
+	if it.lastInGrp {
+		botPad = 11
+	}
+	wrap := ui.Column(c).Background(panelBg(t))
+	if it.firstInGrp && it.lastInGrp {
+		wrap.Radius(12)
+	} else if it.firstInGrp {
+		wrap.Radius(12, 12, 0, 0)
+	} else if it.lastInGrp {
+		wrap.Radius(0, 0, 12, 12)
+	}
+	wrap.Children(func() {
+		if !it.firstInGrp {
+			ui.Box(c).Height(1).Background(hairline(t)).Margin(0, 14)
 		}
-		if m.Item("拷贝完整路径").Chosen() {
-			c.WriteClipboard(r.Path)
-			a.toast = "已拷贝路径"
-		}
-	}).Children(func() {
-		ui.Icon(c, iconTrash).FontSize(12).TextColor(t.Danger.Alpha(0.8))
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).MinWidth(0).Children(func() {
-				ui.Text(c, filepath.Base(r.Path)).Font("Menlo").FontSize(12).SingleLine().Shrink(1)
-				if r.Reason != "" {
-					ui.Text(c, r.Reason).FontSize(11.5).TextColor(t.Warning).SingleLine().Shrink(0)
-				}
+		row := ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(topPad, 14, botPad, 14)
+		row.ContextMenu(func(m *ui.Menu) {
+			if m.Item("在 Finder 中打开所在文件夹").Chosen() {
+				a.openSourceDir(it.dir)
+			}
+			if m.Item("拷贝完整路径").Chosen() {
+				c.WriteClipboard(it.rec.Path)
+				a.toast = "已拷贝路径"
+			}
+		}).Children(func() {
+			ui.Icon(c, iconTrash).FontSize(12).TextColor(t.Danger.Alpha(0.8))
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Baseline).MinWidth(0).Children(func() {
+					ui.Text(c, it.base).Font("Menlo").FontSize(12).SingleLine().Shrink(1)
+					if it.rec.Reason != "" {
+						ui.Text(c, it.rec.Reason).FontSize(11.5).TextColor(t.Warning).SingleLine().Shrink(0)
+					}
+				})
+				ui.Text(c, it.dirDisplay).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(it.dir)
 			})
-			ui.Text(c, tildify(dir)).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(dir)
+			ui.Text(c, it.hhmm).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 		})
-		ui.Text(c, r.At.Format("15:04")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
 	})
 }
 

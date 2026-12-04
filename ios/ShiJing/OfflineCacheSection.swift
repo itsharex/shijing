@@ -6,8 +6,18 @@ struct OfflineCacheSection: View {
     let session: RemoteSession
     @State private var usage: ImageStore.Usage?
     @State private var refreshTask: Task<Void, Never>?
+    @State private var otherMacsBytes: Int64?
+    @State private var otherMacsForID: UUID?
+    @State private var isVisible = false
+    @Environment(\.isTabActive) private var tabActive
     @AppStorage(ImageStore.cacheLimitKey) private var limitGB = ImageStore.defaultCacheLimitGB
     @AppStorage(ImageStore.cacheOriginalsKey) private var keepOriginals = false
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return f
+    }()
 
     private var store: ImageStore { .shared }
     private var total: Int { session.walls.count }
@@ -43,7 +53,7 @@ struct OfflineCacheSection: View {
                         }
                     } else {
                         Button("补齐") {
-                            store.prefetch(session)
+                            store.prefetch(session, force: true)
                             refresh()
                         }
                         .disabled(session.offline || session.walls.isEmpty || (!missing && !store.prefetchHitLimit))
@@ -60,7 +70,7 @@ struct OfflineCacheSection: View {
                             return
                         }
                         guard !session.offline, !session.walls.isEmpty else { return }
-                        store.prefetch(session) // 已经存下的会跳过，接着往下存原图
+                        store.prefetch(session, force: true) // 已经存下的会跳过，接着往下存原图
                         refresh()
                     }
 
@@ -69,7 +79,7 @@ struct OfflineCacheSection: View {
                 }
                 .onChange(of: limitGB) { _, _ in
                     guard !session.offline, !session.walls.isEmpty else { refresh(); return }
-                    if !store.prefetching { store.prefetch(session) } // 上限调大了，接着往下存
+                    if !store.prefetching { store.prefetch(session, force: true) } // 上限调大了，接着往下存
                     refresh()
                 }
 
@@ -91,17 +101,29 @@ struct OfflineCacheSection: View {
                     }
                 }
             }
-            .task(id: session.macID) { refresh() }
-            .onChange(of: session.wallsRev) { _, _ in refresh() }
-            .onChange(of: store.prefetching) { _, running in if !running { refresh() } }
+            .task(id: "\(session.macID)|\(tabActive)") {
+                guard tabActive else { return }
+                refresh(fullScan: true)
+            }
+            .onAppear {
+                isVisible = true
+                if tabActive { refresh(fullScan: true) }
+            }
+            .onChange(of: session.wallsRev) { _, _ in
+                if isVisible && tabActive { refresh(fullScan: false) }
+            }
+            .onChange(of: store.prefetching) { _, running in
+                if !running, isVisible && tabActive { refresh(fullScan: false) }
+            }
             .onChange(of: store.prefetchDone) { _, _ in
-                // 存的过程中不用每张都数一遍文件，隔一阵更新一次
-                if store.prefetchDone % 20 == 0 { refresh() }
+                // 存的过程中不用每张都数一遍文件，隔一阵更新一次；仅页面当前可见时刷新
+                if isVisible && tabActive && store.prefetchDone % 20 == 0 { refresh(fullScan: false) }
             }
             .onChange(of: store.prefetchOriginalDone) { _, _ in
-                if store.prefetchOriginalDone % 20 == 0 { refresh() }
+                if isVisible && tabActive && store.prefetchOriginalDone % 20 == 0 { refresh(fullScan: false) }
             }
             .onDisappear {
+                isVisible = false
                 refreshTask?.cancel()
                 refreshTask = nil
             }
@@ -148,23 +170,29 @@ struct OfflineCacheSection: View {
 
     private func bytes(_ n: Int64?) -> String {
         guard let n else { return "…" }
-        return n == 0 ? "没有" : ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        return n == 0 ? "没有" : Self.byteFormatter.string(fromByteCount: n)
     }
 
-    private func refresh() {
+    private func refresh(fullScan: Bool = true) {
         refreshTask?.cancel()
-        let macID = session.macID.uuidString
+        let macUUID = session.macID
+        let macID = macUUID.uuidString
         let names = session.walls.map(\.name)
+        let cachedOther: Int64? = (!fullScan && otherMacsForID == macUUID) ? otherMacsBytes : nil
         refreshTask = Task {
             // 刚点过「清除」时等文件删完再数，不然显示的还是清之前的大小
             await store.waitForClear()
             guard !Task.isCancelled else { return }
             // 一次量完：列一遍目录就有各档的张数和大小，不用一档列一遍
             let result = await Task.detached(priority: .utility) {
-                ImageStore.usage(macID: macID, names: names)
+                ImageStore.usage(macID: macID, names: names, cachedOtherBytes: cachedOther)
             }.value
             guard !Task.isCancelled else { return }
             usage = result
+            if cachedOther == nil {
+                otherMacsBytes = max(0, result.totalUsed - result.used)
+                otherMacsForID = macUUID
+            }
         }
     }
 }

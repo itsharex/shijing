@@ -37,6 +37,7 @@ func setupBackground(a *app, win *mygo.Window) {
 		}
 	})
 	win.OnShow(func() {
+		a.winVisible.Store(true)
 		if !a.running {
 			mygo.App.Dock.SetBadge("")
 		}
@@ -104,6 +105,7 @@ func setupBackground(a *app, win *mygo.Window) {
 
 // hideMain 是关窗后台运行：隐藏窗口，Dock 图标也收起来，只留菜单栏的图标。
 func (a *app) hideMain(win *mygo.Window) {
+	a.winVisible.Store(false)
 	a.closeSlideshow(false)
 	win.Hide()
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
@@ -111,6 +113,7 @@ func (a *app) hideMain(win *mygo.Window) {
 
 // showMain 叫出主界面：把 Dock 图标和菜单栏的应用菜单恢复回来，窗口显示并切到前台。
 func (a *app) showMain(win *mygo.Window) {
+	a.winVisible.Store(true)
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
 	win.Show()
 	mygo.App.Focus()

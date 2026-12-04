@@ -4,14 +4,47 @@ import SwiftUI
 /// 点方案名称切换方案；点右侧「换一批」一键切换并触发换一批（若目标方案会删除原图则先二次确认）。
 struct ProfilesSection: View {
     let session: RemoteSession
-    let state: RemoteState
+    let profiles: [ConfigProfile]
+    let activeProfile: String?
+    let activeProfileModified: Bool
+    let presets: [ResolutionPreset]?
+    let running: Bool
     /// 在设置页里带问号说明头，在概览页里用简洁标题。
     var showHelpHeader = false
 
     @State private var confirmRunProfile: ConfigProfile?
 
-    private var profiles: [ConfigProfile] { state.profiles ?? [] }
-    private var disabled: Bool { state.running || session.offline || session.busy || session.savingSettings }
+    init(
+        session: RemoteSession,
+        profiles: [ConfigProfile]?,
+        activeProfile: String?,
+        activeProfileModified: Bool?,
+        presets: [ResolutionPreset]?,
+        running: Bool,
+        showHelpHeader: Bool = false
+    ) {
+        self.session = session
+        self.profiles = profiles ?? []
+        self.activeProfile = activeProfile
+        self.activeProfileModified = activeProfileModified == true
+        self.presets = presets
+        self.running = running
+        self.showHelpHeader = showHelpHeader
+    }
+
+    init(session: RemoteSession, state: RemoteState, showHelpHeader: Bool = false) {
+        self.init(
+            session: session,
+            profiles: state.profiles,
+            activeProfile: state.activeProfile,
+            activeProfileModified: state.activeProfileModified,
+            presets: state.settings?.minPresets,
+            running: state.running,
+            showHelpHeader: showHelpHeader
+        )
+    }
+
+    private var disabled: Bool { running || session.offline || session.busy || session.savingSettings }
 
     var body: some View {
         if !profiles.isEmpty {
@@ -26,7 +59,7 @@ struct ProfilesSection: View {
                     Text("配置方案")
                 }
             } footer: {
-                if let active = state.activeProfile, !active.isEmpty, state.activeProfileModified == true {
+                if let active = activeProfile, !active.isEmpty, activeProfileModified {
                     Text("当前设置相对方案「\(active)」有改动；点击该方案可恢复原设置，或在电脑端设置页更新。")
                 }
             }
@@ -50,8 +83,8 @@ struct ProfilesSection: View {
     }
 
     private func row(_ p: ConfigProfile) -> some View {
-        let active = state.activeProfile == p.name
-        let modified = active && state.activeProfileModified == true
+        let active = activeProfile == p.name
+        let modified = active && activeProfileModified
         return HStack(spacing: 12) {
             Button {
                 Task { await session.switchProfile(p, run: false) }
@@ -73,7 +106,7 @@ struct ProfilesSection: View {
                                     .background(.orange.opacity(0.14), in: Capsule())
                             }
                         }
-                        Text(p.summary(presets: state.settings?.minPresets))
+                        Text(p.summary(presets: presets))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

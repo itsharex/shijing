@@ -72,15 +72,17 @@ extension WidgetFamily {
 private let accent = Color(red: 0.894, green: 0.361, blue: 0) // 和 App 的强调色一样（#E45C00）
 
 /// 背景：壁纸铺满；功能小组件上下压一层渐暗，白字才看得清。没有图时用橙色日落渐变（和图标一个色调）。
-/// 锁定屏幕上不画背景（系统也不让画）。
+/// 锁定屏幕和着色/透明模式下直接返回透明，避免在主视图与背景中对同一张 JPEG 双重解码逼近 30MB 扩展内存上限。
 struct WidgetBackdrop: View {
     let entry: Entry
     var dim = true
     var familyOverride: WidgetFamily?
     @Environment(\.widgetFamily) private var envFamily
+    @Environment(\.showsWidgetContainerBackground) private var showsContainer
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
-        if (familyOverride ?? envFamily).isAccessory {
+        if (familyOverride ?? envFamily).isAccessory || !showsContainer || renderingMode != .fullColor {
             Color.clear
         } else {
             ZStack {

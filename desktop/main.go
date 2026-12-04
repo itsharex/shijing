@@ -32,6 +32,7 @@ func main() {
 	}
 	a := newApp(filepath.Join(dataDir, "config.json"), core.PathsIn(dataDir))
 	thumbCacheDir = filepath.Join(dataDir, "thumbs") // 缩略图缓存（thumbcache.go）
+	thumbCacheAsync = true                           // 后台异步写盘，不阻塞首屏缩略图上屏
 	a.clearUndo()                                    // 上次打开时暂存的移出不再撤销
 	a.loadPending()                                  // 上次图库没连上时排队的删除原图
 
@@ -111,6 +112,7 @@ func main() {
 			winOpts.Vibrancy = mygo.VibrancySidebar
 		}
 		win = mygo.NewWindow(winOpts)
+		a.winVisible.Store(true)
 		a.showWindow = func() { a.showMain(win) }
 		a.isFullScreen = win.IsFullScreen
 		a.setFullScreen = win.SetFullScreen
@@ -148,7 +150,7 @@ func main() {
 				}
 			}
 		}()
-		// 概览横幅轮播：窗口显示着才换（隐藏时不解码、不重画）
+		// 概览横幅轮播：窗口隐藏或幻灯片打开时通过 atomic 直接跳过，不唤醒主线程
 		go func(w *mygo.Window) {
 			tk := time.NewTicker(heroInterval)
 			defer tk.Stop()
@@ -157,6 +159,9 @@ func main() {
 				case <-stopCh:
 					return
 				case <-tk.C:
+					if !a.winVisible.Load() || a.slideOpenAtomic.Load() {
+						continue
+					}
 					w.Update(func() {
 						if w.IsVisible() && !a.slideOpen {
 							a.advanceHero()

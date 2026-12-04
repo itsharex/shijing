@@ -77,6 +77,29 @@ func TestRemoteWallpaperList(t *testing.T) {
 	if code, _ := h.do(t, "GET", "/api/wallpapers", "", nil); code != 401 {
 		t.Fatalf("没配对能拿列表: %d", code)
 	}
+	// ETag / If-None-Match 命中时返回 304 Not Modified
+	req, _ := http.NewRequest("GET", h.base+"/api/wallpapers", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := resp.Header.Get("ETag")
+	resp.Body.Close()
+	if etag == "" {
+		t.Fatal("/api/wallpapers 应返回 ETag")
+	}
+	req304, _ := http.NewRequest("GET", h.base+"/api/wallpapers", nil)
+	req304.Header.Set("Authorization", "Bearer "+tok)
+	req304.Header.Set("If-None-Match", etag)
+	resp304, err := http.DefaultClient.Do(req304)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp304.Body.Close()
+	if resp304.StatusCode != http.StatusNotModified {
+		t.Fatalf("携带相同 ETag 应返回 304，实际 %d", resp304.StatusCode)
+	}
 }
 
 func TestRemoteWallpaperImages(t *testing.T) {

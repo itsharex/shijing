@@ -35,7 +35,7 @@ extension SlideshowView {
         Button {
             openCurrentForOrganize()
         } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            TimelineView(MinuteTimelineSchedule()) { ctx in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(ctx.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
@@ -209,5 +209,27 @@ extension SlideshowView {
             .fill(.white.opacity(0.2))
             .frame(width: 1, height: 18)
             .padding(.horizontal, 2)
+    }
+}
+
+/// 仅在整分钟 `:00` 触发刷新的 TimelineSchedule：时钟只显示 HH:mm，避免每秒重绘液态玻璃卡片。
+private struct MinuteTimelineSchedule: TimelineSchedule {
+    struct Entries: Sequence, IteratorProtocol {
+        var current: Date
+        var first = true
+
+        mutating func next() -> Date? {
+            if first {
+                first = false
+                return current
+            }
+            let nextSec = (floor(current.timeIntervalSinceReferenceDate / 60) + 1) * 60
+            current = Date(timeIntervalSinceReferenceDate: nextSec)
+            return current
+        }
+    }
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+        Entries(current: startDate)
     }
 }

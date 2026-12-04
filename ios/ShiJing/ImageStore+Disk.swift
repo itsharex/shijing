@@ -83,7 +83,7 @@ extension ImageStore {
         func data(_ kind: ImageKind) -> KindUsage { kinds[kind] ?? KindUsage() }
     }
 
-    nonisolated static func usage(macID: String, names: [String]) -> Usage {
+    nonisolated static func usage(macID: String, names: [String], cachedOtherBytes: Int64? = nil) -> Usage {
         let fm = FileManager.default
         var u = Usage()
         var present: [ImageKind: Set<String>] = [:]
@@ -101,9 +101,12 @@ extension ImageStore {
                 present[kind, default: []].insert(n)
             }
         }
-        // 加上其他 Mac 子目录的占用，确保设置页「已用 / 上限」与后台缓存上限口径一致
+        // 加上其他 Mac 子目录的占用，确保设置页「已用 / 上限」与后台缓存上限口径一致；
+        // 缓存进度刷新时可复用已量过的其他 Mac 占用，避免每 20 张重扫所有 Mac 目录。
         var total = u.used
-        if let root = rootDiskDir {
+        if let cachedOtherBytes {
+            total += cachedOtherBytes
+        } else if let root = rootDiskDir {
             let currentName = safeName(macID)
             let topItems = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
             for sub in topItems where sub.lastPathComponent != currentName {
@@ -169,7 +172,9 @@ extension ImageStore {
         prefetchDone = 0
         prefetchTotal = 0
         prefetchOriginalDone = 0
-        cache.removeAllObjects()
+        completedPrefetchKey = nil
+        thumbCache.removeAllObjects()
+        largeCache.removeAllObjects()
         let clearAll = kinds.count == ImageKind.allCases.count
         let prev = clearTask
         clearGen &+= 1
@@ -275,7 +280,8 @@ extension ImageStore {
     /// 按最长边缩小解码：设置里存过原图、但这一批的预览图还没缓存时，用原图缩到展示尺寸，
     /// 别整张解进内存（几千万像素的原图直接解码要几百 MB，还可能失败）。顺带按 EXIF 转正。
     nonisolated static func downsampleFile(_ url: URL, maxPixel: Int) -> PlatformImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -287,6 +293,86 @@ extension ImageStore {
         return UIImage(cgImage: cg, scale: 1, orientation: .up)
         #else
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        #endif
+    }
+
+    /// 后台一次性生成大图预览的静态模糊氛围背景（缩到 64px 宽 + 3 趟可分离盒式模糊），
+    /// 避免在 60–120Hz 手势帧上对全屏 3x 视图执行实时 `.blur(radius: 40)`。
+    nonisolated static func blurredBackdrop(from image: PlatformImage) -> PlatformImage? {
+        #if os(iOS)
+        guard let cg = image.cgImage else { return image }
+        let sw = cg.width, sh = cg.height
+        guard sw > 0, sh > 0 else { return image }
+        let w = min(64, sw)
+        let h = max(1, sh * w / sw)
+        let bytesPerRow = w * 4
+        var buf = [UInt8](repeating: 0, count: h * bytesPerRow)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ok: Bool = buf.withUnsafeMutableBytes { ptr in
+            guard let base = ptr.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow, space: cs,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return image }
+        var tmp = [UInt8](repeating: 0, count: buf.count)
+        let r = 4
+        let div = 2 * r + 1
+        for _ in 0..<3 {
+            // Horizontal pass
+            for y in 0..<h {
+                let row = y * bytesPerRow
+                var sr = 0, sg = 0, sb = 0, sa = 0
+                for dx in -r...r {
+                    let x = min(max(dx, 0), w - 1)
+                    let o = row + x * 4
+                    sr += Int(buf[o]); sg += Int(buf[o + 1]); sb += Int(buf[o + 2]); sa += Int(buf[o + 3])
+                }
+                for x in 0..<w {
+                    let o = row + x * 4
+                    tmp[o] = UInt8(sr / div); tmp[o + 1] = UInt8(sg / div)
+                    tmp[o + 2] = UInt8(sb / div); tmp[o + 3] = UInt8(sa / div)
+                    let ro = row + min(max(x - r, 0), w - 1) * 4
+                    let ao = row + min(max(x + r + 1, 0), w - 1) * 4
+                    sr += Int(buf[ao]) - Int(buf[ro]); sg += Int(buf[ao + 1]) - Int(buf[ro + 1])
+                    sb += Int(buf[ao + 2]) - Int(buf[ro + 2]); sa += Int(buf[ao + 3]) - Int(buf[ro + 3])
+                }
+            }
+            // Vertical pass
+            for x in 0..<w {
+                let col = x * 4
+                var sr = 0, sg = 0, sb = 0, sa = 0
+                for dy in -r...r {
+                    let y = min(max(dy, 0), h - 1)
+                    let o = y * bytesPerRow + col
+                    sr += Int(tmp[o]); sg += Int(tmp[o + 1]); sb += Int(tmp[o + 2]); sa += Int(tmp[o + 3])
+                }
+                for y in 0..<h {
+                    let o = y * bytesPerRow + col
+                    buf[o] = UInt8(sr / div); buf[o + 1] = UInt8(sg / div)
+                    buf[o + 2] = UInt8(sb / div); buf[o + 3] = UInt8(sa / div)
+                    let ro = min(max(y - r, 0), h - 1) * bytesPerRow + col
+                    let ao = min(max(y + r + 1, 0), h - 1) * bytesPerRow + col
+                    sr += Int(tmp[ao]) - Int(tmp[ro]); sg += Int(tmp[ao + 1]) - Int(tmp[ro + 1])
+                    sb += Int(tmp[ao + 2]) - Int(tmp[ro + 2]); sa += Int(tmp[ao + 3]) - Int(tmp[ro + 3])
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(buf) as CFData),
+              let outCG = CGImage(
+                width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow, space: cs,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+              ) else { return image }
+        return UIImage(cgImage: outCG, scale: 1, orientation: .up)
+        #else
+        return image
         #endif
     }
 

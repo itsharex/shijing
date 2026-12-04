@@ -17,20 +17,21 @@ struct SettingsPage: View {
     /// 显示过的栏：没显示过的不构建内容（电脑状态每秒推一次，三页 List 不必一起重建）
     @State private var seenGroups: Set<String> = []
     @State private var confirmCancelAllPending = false
+    @Environment(\.isTabActive) private var tabActive
     var body: some View {
         Group {
-            if let state = session.state {
+            if let slice = session.settingsSlice {
                 #if DEBUG
                 // 截图用：-demoOfflineCache 只摆离线这一组（设置页太长，模拟器里不好滚到最下面）；
                 // -demoQueue 只摆「待处理操作」这一组（点进去是专门的页面）；
                 // -demoLibrary 只摆「图库 / 待删除」两组（配 -demoPending 看电脑上排队的删除）
-                if let demo = demoPage(state) {
+                if let demo = demoPage(slice) {
                     demo
                 } else {
-                    pager(state)
+                    pager(slice)
                 }
                 #else
-                pager(state)
+                pager(slice)
                 #endif
             } else {
                 ConnectionFallback(session: session)
@@ -94,21 +95,24 @@ struct SettingsPage: View {
 
     /// 三栏分页才要切换控件；截图用的单页（-demoOfflineCache 这些）不显示。
     private var showsPager: Bool {
-        guard session.state != nil else { return false }
+        guard let slice = session.settingsSlice else { return false }
         #if DEBUG
-        if let state = session.state, demoPage(state) != nil { return false }
+        if demoPage(slice) != nil { return false }
         #endif
         return true
     }
 
     /// 三栏并排，左右滑也能切换（分段控件和翻页用同一个 selection）。
-    private func pager(_ state: RemoteState) -> some View {
+    private func pager(_ state: RemoteSession.SettingsSlice) -> some View {
         TabView(selection: $groupRaw) {
             page(builtGroups.contains(SettingsGroup.mac.rawValue)) { macContent(state) }
+                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.mac.rawValue)
                 .tag(SettingsGroup.mac.rawValue)
             page(builtGroups.contains(SettingsGroup.phone.rawValue)) { phoneContent(state) }
+                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.phone.rawValue)
                 .tag(SettingsGroup.phone.rawValue)
             page(builtGroups.contains(SettingsGroup.about.rawValue)) { aboutContent(state) }
+                .environment(\.isTabActive, tabActive && groupRaw == SettingsGroup.about.rawValue)
                 .tag(SettingsGroup.about.rawValue)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -136,7 +140,7 @@ struct SettingsPage: View {
 
     #if DEBUG
     /// 截图用的单页（不是三栏）。
-    private func demoPage(_ state: RemoteState) -> AnyView? {
+    private func demoPage(_ state: RemoteSession.SettingsSlice) -> AnyView? {
         let args = ProcessInfo.processInfo.arguments
         let content: AnyView?
         if args.contains("-demoQueue") {
@@ -144,7 +148,7 @@ struct SettingsPage: View {
         } else if args.contains("-demoLibrary") {
             content = AnyView(Group {
                 if state.dirs != nil { libraryLink(state) }
-                pendingQueueSection
+                pendingQueueSection(state.pendingItems)
             })
         } else if args.contains("-demoOfflineCache") {
             content = AnyView(Group {
@@ -163,7 +167,7 @@ struct SettingsPage: View {
     /// 关于：两边各是什么版本、这台设备上的签名什么时候到期。
     /// 不和「这台手机」的设置混在一起（v0.3.132 一度独立成页、入口在概览，用户觉得首页放它奇怪，改回设置里的第三栏）。
     @ViewBuilder
-    private func aboutContent(_ state: RemoteState) -> some View {
+    private func aboutContent(_ state: RemoteSession.SettingsSlice) -> some View {
         Section {
             LabeledContent("电脑上的拾景", value: macVersion(state))
             LabeledContent(ThisDevice.label, value: AppVersion.text)
@@ -183,13 +187,13 @@ struct SettingsPage: View {
         }
     }
 
-    private func macVersion(_ state: RemoteState) -> String {
+    private func macVersion(_ state: RemoteSession.SettingsSlice) -> String {
         state.version.isEmpty ? "尚未连接" : "v" + state.version
     }
 
     /// 这台手机：离线缓存、离线时记下的待处理操作，还有两边的版本。
     @ViewBuilder
-    private func phoneContent(_ state: RemoteState) -> some View {
+    private func phoneContent(_ state: RemoteSession.SettingsSlice) -> some View {
         if !session.queued.isEmpty { offlineQueueLink }
         offlineModeSection
         offlineSection
@@ -214,10 +218,18 @@ struct SettingsPage: View {
     /// 而原生列表没法让滚动条跑到整页最右边——宽屏统一成单栏，滚动条才和系统设置一样在右边。
     /// 顺序：离线提示 → 输出 / 采样 / 画质 / 归档 → 筛选 / 自动换 / 系统 → 图库入口 → 待删除。
     @ViewBuilder
-    private func macContent(_ state: RemoteState) -> some View {
+    private func macContent(_ state: RemoteSession.SettingsSlice) -> some View {
         let disabled = state.running || session.offline
         macNoticeSection
-        ProfilesSection(session: session, state: state, showHelpHeader: true)
+        ProfilesSection(
+            session: session,
+            profiles: state.profiles,
+            activeProfile: state.activeProfile,
+            activeProfileModified: state.activeProfileModified,
+            presets: state.settings?.minPresets,
+            running: state.running,
+            showHelpHeader: true
+        )
         if let set = state.settings {
             outputSection(set, state, disabled)
             samplingSection(set, disabled)
@@ -240,7 +252,7 @@ struct SettingsPage: View {
         if state.dirs != nil {
             libraryLink(state)
         }
-        pendingQueueSection
+        pendingQueueSection(state.pendingItems)
     }
 
     /// 连不上电脑时最上面那条提醒。
@@ -255,7 +267,7 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder
-    private func outputSection(_ set: RemoteSettings, _ state: RemoteState, _ disabled: Bool) -> some View {
+    private func outputSection(_ set: RemoteSettings, _ state: RemoteSession.SettingsSlice, _ disabled: Bool) -> some View {
         Section {
             LabeledContent("壁纸文件夹", value: state.dest)
             if set.mode != nil {
@@ -305,7 +317,7 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder
-    private func autoSection(_ set: RemoteSettings, _ state: RemoteState, _ disabled: Bool) -> some View {
+    private func autoSection(_ set: RemoteSettings, _ state: RemoteSession.SettingsSlice, _ disabled: Bool) -> some View {
         Section {
             Picker("间隔", selection: Binding(
                 get: { set.autoRunHours },
@@ -404,7 +416,7 @@ struct SettingsPage: View {
     }
 
     /// 图库目录：设置页里只占一行，点开是二级页面（目录多的时候不再把设置页撑长）。
-    private func libraryLink(_ state: RemoteState) -> some View {
+    private func libraryLink(_ state: RemoteSession.SettingsSlice) -> some View {
         Section {
             NavigationLink {
                 LibraryDirsView(session: session)
@@ -418,8 +430,8 @@ struct SettingsPage: View {
 
     /// 电脑上排队的删除原图（图库没连上时排的队），可以逐条或全部取消。
     @ViewBuilder
-    private var pendingQueueSection: some View {
-        if let items = session.state?.pendingItems, !items.isEmpty {
+    private func pendingQueueSection(_ items: [PendingItem]?) -> some View {
+        if let items, !items.isEmpty {
             Section {
                 ForEach(items) { it in
                     HStack(spacing: 12) {

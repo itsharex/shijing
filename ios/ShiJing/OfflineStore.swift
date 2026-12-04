@@ -27,7 +27,6 @@ final class OfflineStore {
     static let shared = OfflineStore()
 
     nonisolated let dir: URL?
-    private let decoder = LocalJSONCodec.makeDecoder()
 
     /// 写盘都排在这一条串行队列上：编码一整份壁纸列表 + 状态要几毫秒，不该占主线程
     /// （每 5 秒就要写一次）；串行是为了保证先排的写完再写后一份，别让旧快照盖掉新的。
@@ -93,15 +92,13 @@ final class OfflineStore {
         }
     }
 
-    /// 读记录缓存。删除记录可能有几百条，读盘放后台，别在打开页面时卡主线程
-    /// （解码留在主线程做，避开泛型跨任务带来的 Sendable 要求）。
-    func loadRecord<T: Codable>(_ id: String, _ kind: RecordsKind) async -> Cached<T>? {
+    /// 读记录缓存。删除记录可能有几百条，读盘与 JSON 解码全部放后台，避免打开页面时占用主线程。
+    func loadRecord<T: Codable & Sendable>(_ id: String, _ kind: RecordsKind) async -> Cached<T>? {
         guard let f = recordFile(id, kind.rawValue) else { return nil }
-        let data = await Task.detached(priority: .userInitiated) {
-            try? Data(contentsOf: f)
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: f) else { return nil }
+            return try? LocalJSONCodec.makeDecoder().decode(Cached<T>.self, from: data)
         }.value
-        guard let data else { return nil }
-        return try? decoder.decode(Cached<T>.self, from: data)
     }
 }
 

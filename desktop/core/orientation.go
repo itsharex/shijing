@@ -131,6 +131,86 @@ func tiffOrientationFromSeeker(rs io.ReadSeeker, head [8]byte) int {
 	return 1
 }
 
+// jpegOrientationFromSlice 在已读入内存的 JPEG 头部切片中解析 EXIF 方向，零分配。
+// done 为 false 表示遇到跨出切片边界的段，调用方应回退到流式 exifOrientation。
+func jpegOrientationFromSlice(b []byte) (orient int, done bool) {
+	if len(b) < 2 || b[0] != 0xFF || b[1] != 0xD8 {
+		return 1, true
+	}
+	i := 2
+	for i < len(b) {
+		if b[i] != 0xFF {
+			return 1, true
+		}
+		for i < len(b) && b[i] == 0xFF {
+			i++
+		}
+		if i >= len(b) {
+			return 1, false
+		}
+		marker := b[i]
+		i++
+		if marker == 0xDA || marker == 0xD9 || marker == 0x00 {
+			return 1, true
+		}
+		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
+			continue
+		}
+		if i+2 > len(b) {
+			return 1, false
+		}
+		size := int(binary.BigEndian.Uint16(b[i : i+2]))
+		i += 2
+		if size < 2 {
+			return 1, true
+		}
+		payloadLen := size - 2
+		if i+payloadLen > len(b) {
+			return 1, false
+		}
+		if marker == 0xE1 && payloadLen > 6 && string(b[i:i+6]) == "Exif\x00\x00" {
+			return tiffOrientation(b[i+6 : i+payloadLen]), true
+		}
+		i += payloadLen
+	}
+	return 1, false
+}
+
+// tiffOrientationFromSlice 尝试在已读入内存的 TIFF 头部切片里解析 IFD0 方向。
+// 当 IFD0 偏移或条目超出切片范围时返回 done=false，交由 tiffOrientationFromSeeker 定位读取。
+func tiffOrientationFromSlice(b []byte) (orient int, done bool) {
+	if len(b) < 8 {
+		return 1, true
+	}
+	var bo binary.ByteOrder
+	switch string(b[:2]) {
+	case "II":
+		bo = binary.LittleEndian
+	case "MM":
+		bo = binary.BigEndian
+	default:
+		return 1, true
+	}
+	if bo.Uint16(b[2:4]) != 42 {
+		return 1, true
+	}
+	off := int(bo.Uint32(b[4:8]))
+	if off < 8 {
+		return 1, true
+	}
+	if off+2 > len(b) {
+		return 1, false
+	}
+	n := int(bo.Uint16(b[off : off+2]))
+	if n == 0 || n > 4096 {
+		return 1, true
+	}
+	if off+2+n*12 > len(b) {
+		return 1, false
+	}
+	return tiffOrientation(b), true
+}
+
 // tiffOrientation 在 TIFF 结构的第一个 IFD 里找 0x0112（Orientation）。
 func tiffOrientation(b []byte) int {
 	if len(b) < 8 {

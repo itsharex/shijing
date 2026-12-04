@@ -5,20 +5,26 @@ import Foundation
 extension ImageStore {
     /// 把这一批壁纸存到手机上：缩略图（网格立刻有得看）→ 横幅 → 整批 2732 宽的大图 →（开关开着）原图。
     /// 一个队列、一个上限，超了就不再往后存。换批、重新连上时调用；已经存下的会跳过。
-    func prefetch(_ session: RemoteSession) {
+    func prefetch(_ session: RemoteSession, force: Bool = false) {
         #if DEBUG
         if demo { return }
         #endif
         guard let client = try? session.client(), !session.walls.isEmpty else { return }
+        let macID = session.macID.uuidString
+        let wantOriginals = Self.originalsEnabled
+        let batchKey = "\(macID)|\(session.wallsRev ?? "")|\(wantOriginals)|\(Self.cacheLimitBytes)"
+        // 同一批次且设置未变且已完整存完时直接跳过，避免每次切回前台触发全盘目录扫描
+        if !force, !prefetching, !prefetchPaused, completedPrefetchKey == batchKey {
+            return
+        }
         task?.cancel()
         gen += 1
         let g = gen
+        completedPrefetchKey = nil
         prefetchPaused = false
         prefetchHitLimit = false
-        let macID = session.macID.uuidString
         let names = session.walls.map(\.name)
         let heroName = session.heroName
-        let wantOriginals = Self.originalsEnabled
         // 进度按壁纸算：这一批多少张就是多少（缩略图、横幅很小，不算；大图和原图各自按该数量计数）
         prefetchTotal = names.count
         prefetchDone = 0
@@ -71,7 +77,10 @@ extension ImageStore {
                 prefetchOriginalDone = doneOriginal
             }
             guard !queue.isEmpty else {
-                if g == gen { prefetching = false }
+                if g == gen {
+                    completedPrefetchKey = batchKey
+                    prefetching = false
+                }
                 return
             }
             if used >= Self.cacheLimitBytes {
@@ -124,7 +133,10 @@ extension ImageStore {
                     _ = addNext()
                 }
             }
-            if g == gen { prefetching = false }
+            if g == gen {
+                if !hitLimit { completedPrefetchKey = batchKey }
+                prefetching = false
+            }
         }
     }
 
@@ -132,6 +144,7 @@ extension ImageStore {
     func pausePrefetch() {
         task?.cancel()
         task = nil
+        completedPrefetchKey = nil
         prefetching = false
         prefetchPaused = true
     }
@@ -161,6 +174,7 @@ extension ImageStore {
     func stopForNewBatch() {
         task?.cancel()
         task = nil
+        completedPrefetchKey = nil
         prefetching = false
     }
 
@@ -179,7 +193,7 @@ extension ImageStore {
         if kind == .original {
             let tmp: URL
             do {
-                tmp = try await client.downloadOriginal(name)
+                tmp = try await client.downloadOriginal(name, prefetch: true)
             } catch {
                 return (kind, 0, shouldAbortPrefetch(error) ? error : nil)
             }
@@ -194,7 +208,7 @@ extension ImageStore {
         }
         let data: Data
         do {
-            data = try await client.imageData(name, kind: kind)
+            data = try await client.imageData(name, kind: kind, prefetch: true)
         } catch {
             return (kind, 0, shouldAbortPrefetch(error) ? error : nil)
         }

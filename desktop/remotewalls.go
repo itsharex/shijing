@@ -10,6 +10,8 @@ package main
 //     它们返回的错误直接写进响应（409），不弹桌面的错误框。
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -38,12 +40,21 @@ type remoteWall struct {
 
 // wallsSnapshot 是主线程发布的壁纸列表。
 type wallsSnapshot struct {
-	rev     string
-	dir     string
-	paths   map[string]string // 文件名 → 完整路径
-	list    []remoteWall
-	sources map[string]string // 文件名 → 原图完整路径
-	hero    string            // 横幅图的文件名（和桌面概览顶部那张一样），没有时为空
+	rev      string
+	etag     string
+	jsonBody []byte
+	dir      string
+	paths    map[string]string // 文件名 → 完整路径
+	list     []remoteWall
+	sources  map[string]string // 文件名 → 原图完整路径
+	hero     string            // 横幅图的文件名（和桌面概览顶部那张一样），没有时为空
+}
+
+// imgFlight 用于 handleWallImage 的单飞去重：并发请求同一张未缓存图片只解码和编码一次。
+type imgFlight struct {
+	done chan struct{}
+	data []byte
+	ok   bool
 }
 
 // wallsRev 是壁纸列表的指纹：换了一批、移出了几张或横幅换了都会变。
@@ -69,9 +80,10 @@ func (a *app) remoteWallsRev() string {
 		return w.remoteRevCache
 	}
 	var sampleOnly []string
+	isSampleOnly := a.isSampleOnlyMatcher()
 	for _, p := range w.all {
 		name := filepath.Base(p)
-		if src := w.sources[name]; src != "" && a.isSampleOnlySource(src) {
+		if src := w.sources[name]; src != "" && isSampleOnly(src) {
 			sampleOnly = append(sampleOnly, name)
 		}
 	}
@@ -93,18 +105,26 @@ func (a *app) remoteWallsRev() string {
 	return rev
 }
 
-// publishWalls 由主线程调用：列表变了才重建。
+// publishWalls 由主线程调用：列表变了才在锁外构造快照并预序列化 JSON，再短锁替换。
 func (rs *remoteServer) publishWalls(rev string, w *wallpapers, isSampleOnly func(string) bool) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	hero := ""
 	if w.heroPath != "" {
 		hero = filepath.Base(w.heroPath)
 	}
-	if rs.walls.rev == rev && rs.walls.dir == w.dir && rs.walls.hero == hero {
+	rs.mu.Lock()
+	unchanged := rs.walls.rev == rev && rs.walls.dir == w.dir && rs.walls.hero == hero
+	rs.mu.Unlock()
+	if unchanged {
 		return
 	}
-	s := wallsSnapshot{rev: rev, dir: w.dir, hero: hero, paths: map[string]string{}, sources: map[string]string{}}
+	s := wallsSnapshot{
+		rev:     rev,
+		dir:     w.dir,
+		hero:    hero,
+		paths:   make(map[string]string, len(w.all)),
+		sources: make(map[string]string, len(w.sources)),
+		list:    make([]remoteWall, 0, len(w.all)),
+	}
 	for _, p := range w.all {
 		name := filepath.Base(p)
 		src := w.sources[name]
@@ -115,7 +135,19 @@ func (rs *remoteServer) publishWalls(rev string, w *wallpapers, isSampleOnly fun
 		sampleOnly := src != "" && isSampleOnly != nil && isSampleOnly(src)
 		s.list = append(s.list, remoteWall{Name: name, Source: tildify(src), SampleOnly: sampleOnly})
 	}
+	if rev != "" {
+		s.etag = `"` + rev + `"`
+	}
+	if body, err := json.Marshal(struct {
+		Rev   string       `json:"rev"`
+		Hero  string       `json:"hero"`
+		Items []remoteWall `json:"items"`
+	}{Rev: s.rev, Hero: s.hero, Items: s.list}); err == nil {
+		s.jsonBody = body
+	}
+	rs.mu.Lock()
 	rs.walls = s
+	rs.mu.Unlock()
 }
 
 func (rs *remoteServer) wallsNow() wallsSnapshot {
@@ -136,6 +168,20 @@ func (rs *remoteServer) wallRoutes(mux *http.ServeMux) {
 
 func (rs *remoteServer) handleWalls(w http.ResponseWriter, r *http.Request, _ string) {
 	s := rs.wallsNow()
+	if s.etag != "" {
+		w.Header().Set("ETag", s.etag)
+		w.Header().Set("Cache-Control", "no-cache")
+		if r.Header.Get("If-None-Match") == s.etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	if len(s.jsonBody) > 0 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(s.jsonBody)
+		return
+	}
 	list := s.list
 	if list == nil {
 		list = []remoteWall{}
@@ -159,7 +205,8 @@ func serveCachedJPEG(w http.ResponseWriter, file string) bool {
 }
 
 // handleWallImage 返回缩小后的 JPEG。文件名带进缓存键，同一张图在手机上缓存住就不用再要。
-// 命中磁盘缓存直接流式发送原 JPEG，不经过二次编解码，也不占用解码信号量；未命中时排队监听请求取消。
+// 命中磁盘缓存直接流式发送原 JPEG，不经过二次编解码，也不占用解码信号量；
+// 未命中时按 (width, path) 单飞去重，多设备同时请求同一张图只解码编码一次。
 func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, _ string) {
 		name := r.PathValue("name")
@@ -175,28 +222,86 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 				return
 			}
 		}
-		select {
-		case rs.decodeSem <- struct{}{}:
-			defer func() { <-rs.decodeSem }()
-		case <-r.Context().Done():
-			return
+
+		flightKey := fmt.Sprintf("%d:%s", width, path)
+		rs.imgFlightsMu.Lock()
+		if rs.imgFlights == nil {
+			rs.imgFlights = map[string]*imgFlight{}
 		}
-		if cached && serveCachedJPEG(w, cacheFile) {
-			return
+		fl, shared := rs.imgFlights[flightKey]
+		if !shared {
+			fl = &imgFlight{done: make(chan struct{})}
+			rs.imgFlights[flightKey] = fl
 		}
-		var out image.Image = loadScaled(path, width)
-		if out == nil {
-			writeErr(w, http.StatusUnprocessableEntity, "无法读取这张图片")
-			return
-		}
-		if cached && cacheFile != "" && writeThumbCache(cacheFile, out) {
-			if serveCachedJPEG(w, cacheFile) {
+		rs.imgFlightsMu.Unlock()
+
+		if shared {
+			select {
+			case <-fl.done:
+			case <-r.Context().Done():
+				return
+			}
+		} else {
+			go func() {
+				defer func() {
+					rs.imgFlightsMu.Lock()
+					delete(rs.imgFlights, flightKey)
+					rs.imgFlightsMu.Unlock()
+					close(fl.done)
+				}()
+				rs.decodeSem <- struct{}{}
+				defer func() { <-rs.decodeSem }()
+				if cached && cacheFile != "" {
+					if data, err := os.ReadFile(cacheFile); err == nil && len(data) > 0 {
+						fl.data, fl.ok = data, true
+						return
+					}
+				}
+				var out image.Image = loadScaled(path, width)
+				if out == nil {
+					return
+				}
+				var buf bytes.Buffer
+				q := 82
+				if cached {
+					q = 88
+				}
+				if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: q}); err != nil {
+					return
+				}
+				data := buf.Bytes()
+				if cached && cacheFile != "" {
+					// 直接落盘已编码好的 JPEG 字节，避免二次编码
+					if os.MkdirAll(filepath.Dir(cacheFile), 0o755) == nil {
+						if tmp, err := os.CreateTemp(filepath.Dir(cacheFile), ".tmp-*"); err == nil {
+							_, werr := tmp.Write(data)
+							if tmp.Close() == nil && werr == nil {
+								if os.Rename(tmp.Name(), cacheFile) != nil {
+									_ = os.Remove(tmp.Name())
+								}
+							} else {
+								_ = os.Remove(tmp.Name())
+							}
+						}
+					}
+				}
+				fl.data, fl.ok = data, true
+			}()
+			select {
+			case <-fl.done:
+			case <-r.Context().Done():
 				return
 			}
 		}
+
+		if !fl.ok {
+			writeErr(w, http.StatusUnprocessableEntity, "无法读取这张图片")
+			return
+		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Cache-Control", "private, max-age=86400")
-		_ = jpeg.Encode(w, out, &jpeg.Options{Quality: 82})
+		w.Header().Set("Content-Length", strconv.Itoa(len(fl.data)))
+		_, _ = w.Write(fl.data)
 	}
 }
 

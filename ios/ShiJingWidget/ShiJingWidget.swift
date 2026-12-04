@@ -179,10 +179,20 @@ enum TimelineMaker {
                     throw error
                 }
             }
-            // 锁定屏幕上的功能小组件不用图，不拉列表
-            let list = (photo || !accessory) ? (try? await c.wallpapers(timeout: fastTimeout)) : nil
+            // 先读一次本地缓存：wallsRev 与电脑一致时直接复用缓存列表，省去 /api/wallpapers 往返；
+            // 锁定屏幕上的功能小组件不用图，不拉列表。
             let cachedList = (WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil))?.list
-            snap = WidgetCache.Snapshot(state: state, list: list ?? cachedList, at: now)
+            let list: WallpaperList?
+            if photo || !accessory {
+                if let cachedList, let rev = state.wallsRev, !rev.isEmpty, cachedList.rev == rev {
+                    list = cachedList
+                } else {
+                    list = (try? await c.wallpapers(timeout: fastTimeout)) ?? cachedList
+                }
+            } else {
+                list = cachedList
+            }
+            snap = WidgetCache.Snapshot(state: state, list: list, at: now)
             WidgetCache.save(snap!, key)
             client = c
             if !preview { RunNotifier.observe(new: state, mac: mac.name, macKey: key) }
@@ -218,9 +228,12 @@ enum TimelineMaker {
         // 缓存池尽量留住这一批的全部：1 分钟一换时 48 张轮得太快，也没法离线看完整一批。
         // 一次时间线只新下 `maxNewDownloads` 张，池子小的时候每 15 分钟接着补，慢慢补满。
         let poolTarget = max(Self.poolTarget, allNames.count)
+        // 单次遍历缓存目录建立文件名与 mtime 索引，避免时间线构建和 prune 期间触发上千次 fileExists / touch 系统调用。
+        var dirIndex = WidgetCache.DirectoryIndex.scan()
+        var touchedFiles: Set<String> = []
         // 手机（小组件自己的缓存目录）里已经存下来的图优先：轮换主要在这些图里转，1 分钟一换也不用等网络。
         // 离线时只有这一份；在线时算「本地缓存池」，池子还小就在后面用剩下的时间慢慢补。
-        let cachedNames = allNames.filter { WidgetCache.hasImage(key, legacyKey: altKey, $0, px) }
+        let cachedNames = allNames.filter { dirIndex.hasImage(key, legacyKey: altKey, $0, px) }
         let names = cachedNames.isEmpty ? (client == nil ? [] : allNames) : cachedNames
         var entries: [Entry] = []
         var newDownloads = 0
@@ -235,21 +248,37 @@ enum TimelineMaker {
                 e.wallName = name
                 // 已经缓存上的直接用；没缓存的最多再下几张，其余的下次刷新再补
                 var canDownload = false
-                if !WidgetCache.hasImage(key, legacyKey: altKey, name, px), newDownloads < maxNewDownloads, Date() < deadline {
+                if !dirIndex.hasImage(key, legacyKey: altKey, name, px), newDownloads < maxNewDownloads, Date() < deadline {
                     canDownload = true
                     newDownloads += 1
                 }
-                e.imageFile = await image(key, legacyKey: altKey, name, px, client: canDownload ? client : nil, hasHero: snap.list?.hero != nil, deadline: deadline)
+                e.imageFile = await image(
+                    key, legacyKey: altKey, name, px,
+                    client: canDownload ? client : nil,
+                    hasHero: snap.list?.hero != nil,
+                    deadline: deadline,
+                    index: &dirIndex,
+                    touched: &touchedFiles,
+                    now: now
+                )
             }
             entries.append(e)
         }
 
         // 2.1 缓存池子还小的时候，用剩下的时间再存几张进来：池子越大，短间隔轮换的选择越多
         if client != nil, cachedNames.count < poolTarget {
-            for name in allNames where !WidgetCache.hasImage(key, legacyKey: altKey, name, px) {
+            for name in allNames where !dirIndex.hasImage(key, legacyKey: altKey, name, px) {
                 guard newDownloads < maxNewDownloads, Date() < deadline else { break }
                 newDownloads += 1
-                _ = await image(key, legacyKey: altKey, name, px, client: client, hasHero: snap.list?.hero != nil, deadline: deadline)
+                _ = await image(
+                    key, legacyKey: altKey, name, px,
+                    client: client,
+                    hasHero: snap.list?.hero != nil,
+                    deadline: deadline,
+                    index: &dirIndex,
+                    touched: &touchedFiles,
+                    now: now
+                )
             }
         }
 
@@ -266,7 +295,7 @@ enum TimelineMaker {
         } else {
             min(end, now.addingTimeInterval(photo ? 6 * 3600 : 30 * 60))
         }
-        WidgetCache.prune(keep: max(Self.poolTarget, allNames.count), activeKey: key, online: client != nil)
+        WidgetCache.prune(keep: max(Self.poolTarget, allNames.count), activeKey: key, online: client != nil, index: dirIndex)
         return Timeline(entries: entries, policy: .after(next))
     }
 
@@ -289,9 +318,21 @@ enum TimelineMaker {
 
     /// 缓存里有就直接用（含旧版 host:port 缓存键回退与原地迁移）；没有且在线就下载（横幅尺寸，旧版桌面端退回缩略图）、缩好存起来。
     /// 超时按剩下的时间预算压短：慢慢传的时候宁可这张先空着，也不能让整个时间线拖过系统的上限。
-    private static func image(_ key: String, legacyKey: String?, _ name: String, _ px: Int, client: APIClient?, hasHero: Bool, deadline: Date) async -> URL? {
-        if let existing = WidgetCache.cachedImageFile(key, legacyKey: legacyKey, name, px) {
-            WidgetCache.touch(existing)
+    private static func image(
+        _ key: String, legacyKey: String?, _ name: String, _ px: Int,
+        client: APIClient?, hasHero: Bool, deadline: Date,
+        index: inout WidgetCache.DirectoryIndex, touched: inout Set<String>, now: Date
+    ) async -> URL? {
+        if let existing = index.cachedImageFile(key, legacyKey: legacyKey, name, px) {
+            let fname = existing.lastPathComponent
+            // 每张图在单次时间线中至多 touch 一次，且 mtime 在 1 小时内不重复写磁盘元数据
+            if touched.insert(fname).inserted {
+                let mtime = index.mtimes[fname] ?? .distantPast
+                if now.timeIntervalSince(mtime) > 3600 {
+                    WidgetCache.touch(existing, now: now)
+                    index.mtimes[fname] = now
+                }
+            }
             return existing
         }
         let file = WidgetCache.imageFile(key, name, px)
@@ -303,6 +344,7 @@ enum TimelineMaker {
             if let data = try? await client.imageData(name, kind: kind, timeout: max(2, min(remaining, 12))),
                let jpeg = downsample(data, maxPixels: px) {
                 try? jpeg.write(to: file, options: .atomic)
+                index.record(file, mtime: now)
                 return file
             }
         }
@@ -312,7 +354,8 @@ enum TimelineMaker {
     /// 解码时直接缩到目标尺寸，再存成 JPEG；用 autoreleasepool 及时回收中间位图，避免连续缩图顶破扩展 30MB 内存限制。
     private static func downsample(_ data: Data, maxPixels: Int) -> Data? {
         autoreleasepool {
-            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts) else { return nil }
             let opts: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: maxPixels,
@@ -355,37 +398,74 @@ enum WidgetCache {
         (try? Data(contentsOf: stateFile(key))).flatMap { try? LocalJSONCodec.makeDecoder().decode(Snapshot.self, from: $0) }
     }
 
+    static func imageFileName(_ key: String, _ name: String, _ px: Int) -> String {
+        "img-\(hash(key + "|" + name))-\(px).jpg"
+    }
+
     static func imageFile(_ key: String, _ name: String, _ px: Int) -> URL {
-        dir.appending(path: "img-\(hash(key + "|" + name))-\(px).jpg")
+        dir.appending(path: imageFileName(key, name, px))
     }
 
-    /// 查找已缓存图片：优先新键（UUID），未命中且提供旧键（host:port）时回退并顺手原地重命名到新键。
-    static func cachedImageFile(_ key: String, legacyKey: String?, _ name: String, _ px: Int) -> URL? {
-        let fm = FileManager.default
-        let file = imageFile(key, name, px)
-        if fm.fileExists(atPath: file.path) { return file }
-        if let legacyKey, legacyKey != key {
-            let old = imageFile(legacyKey, name, px)
-            if fm.fileExists(atPath: old.path) {
-                if (try? fm.moveItem(at: old, to: file)) != nil { return file }
-                return old
+    /// 一次目录遍历建立的内存索引，供单次时间线构建复用（免重复 fileExists 与二次扫盘）。
+    struct DirectoryIndex {
+        var byName: [String: URL]
+        var mtimes: [String: Date]
+
+        static func scan() -> DirectoryIndex {
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(at: WidgetCache.dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+                return DirectoryIndex(byName: [:], mtimes: [:])
             }
+            var byName: [String: URL] = [:]
+            var mtimes: [String: Date] = [:]
+            byName.reserveCapacity(files.count)
+            mtimes.reserveCapacity(files.count)
+            for f in files {
+                let name = f.lastPathComponent
+                byName[name] = f
+                mtimes[name] = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            }
+            return DirectoryIndex(byName: byName, mtimes: mtimes)
         }
-        return nil
-    }
 
-    static func hasImage(_ key: String, legacyKey: String? = nil, _ name: String, _ px: Int) -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: imageFile(key, name, px).path) { return true }
-        if let legacyKey, legacyKey != key {
-            return fm.fileExists(atPath: imageFile(legacyKey, name, px).path)
+        func hasImage(_ key: String, legacyKey: String?, _ name: String, _ px: Int) -> Bool {
+            if byName[WidgetCache.imageFileName(key, name, px)] != nil { return true }
+            if let legacyKey, legacyKey != key {
+                return byName[WidgetCache.imageFileName(legacyKey, name, px)] != nil
+            }
+            return false
         }
-        return false
+
+        mutating func cachedImageFile(_ key: String, legacyKey: String?, _ name: String, _ px: Int) -> URL? {
+            let newName = WidgetCache.imageFileName(key, name, px)
+            if let u = byName[newName] { return u }
+            if let legacyKey, legacyKey != key {
+                let oldName = WidgetCache.imageFileName(legacyKey, name, px)
+                if let old = byName[oldName] {
+                    let dst = WidgetCache.dir.appending(path: newName)
+                    if (try? FileManager.default.moveItem(at: old, to: dst)) != nil {
+                        let m = mtimes.removeValue(forKey: oldName) ?? Date()
+                        byName.removeValue(forKey: oldName)
+                        byName[newName] = dst
+                        mtimes[newName] = m
+                        return dst
+                    }
+                    return old
+                }
+            }
+            return nil
+        }
+
+        mutating func record(_ file: URL, mtime: Date) {
+            let name = file.lastPathComponent
+            byName[name] = file
+            mtimes[name] = mtime
+        }
     }
 
     /// 用到的图更新修改时间，清理时按它留最近用过的。
-    static func touch(_ file: URL) {
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+    static func touch(_ file: URL, now: Date = Date()) {
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
     }
 
     /// 背景图的像素档范围，和 `TimelineMaker.pixels` 的上下限一致
@@ -396,18 +476,13 @@ enum WidgetCache {
     /// `keep` 传这一批壁纸的张数：缓存容量与当前批次张数保持一致，离线时整批都能轮换。
     /// 在线时（`online`）顺手清掉 7 天没被轮到过的：换了档位、换了批次之后就再也用不上的那些。
     /// 离线时不动，免得把人不在电脑边时要用的缓存清空。
-    static func prune(keep: Int = 120, activeKey: String? = nil, online: Bool = false) {
+    static func prune(keep: Int = 120, activeKey: String? = nil, online: Bool = false, index: DirectoryIndex? = nil) {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let idx = index ?? DirectoryIndex.scan()
         let now = Date()
         let activeStateName = activeKey.map { stateFile($0).lastPathComponent }
-        var byName: [String: URL] = [:]
-        var entries: [WidgetCachePruner.Entry] = []
-        for f in files {
-            let name = f.lastPathComponent
-            let mtime = (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            byName[name] = f
-            entries.append(WidgetCachePruner.Entry(name: name, mtime: mtime))
+        let entries = idx.byName.keys.map { name in
+            WidgetCachePruner.Entry(name: name, mtime: idx.mtimes[name] ?? .distantPast)
         }
         let toRemove = WidgetCachePruner.namesToRemove(
             entries: entries,
@@ -419,7 +494,7 @@ enum WidgetCache {
             maxPx: maxPx
         )
         for name in toRemove {
-            if let f = byName[name] {
+            if let f = idx.byName[name] {
                 try? fm.removeItem(at: f)
             }
         }

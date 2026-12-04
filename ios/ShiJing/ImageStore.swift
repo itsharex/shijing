@@ -28,21 +28,25 @@ final class ImageStore {
         }
     }
 
-    let cache = NSCache<NSString, PlatformImage>()
-    private var inflight: [String: InflightLoad] = [:]
+    /// 缩略图和大图分池缓存：避免 8–9 张 2732px 大图挤出整屏缩略图；退后台或内存警告时可单独释放大图池。
+    @ObservationIgnored let thumbCache = NSCache<NSString, PlatformImage>()
+    @ObservationIgnored let largeCache = NSCache<NSString, PlatformImage>()
+    @ObservationIgnored private var inflight: [String: InflightLoad] = [:]
     /// 前台图片加载并发上限：快速滑动网格时避免数十张图同时下载解码挤占连接与内存
-    private let maxConcurrentLoads = 6
-    private var activeLoads = 0
-    private var loadWaiters: [(id: UUID, cont: CheckedContinuation<Bool, Never>)] = []
-    var task: Task<Void, Never>?
+    @ObservationIgnored private let maxConcurrentLoads = 6
+    @ObservationIgnored private var activeLoads = 0
+    @ObservationIgnored private var loadWaiters: [(id: UUID, cont: CheckedContinuation<Bool, Never>)] = []
+    @ObservationIgnored var task: Task<Void, Never>?
     /// 每一轮一个编号：旧的那轮被取消后收尾时，别把新一轮的「正在缓存」标志清掉
-    var gen = 0
+    @ObservationIgnored var gen = 0
+    /// 已完整缓存结束的批次签名（macID|wallsRev|wantOriginals|limitGB），切回前台时避免重复全盘扫描
+    @ObservationIgnored var completedPrefetchKey: String?
     /// 正在删缓存的磁盘操作：补齐之前要等它做完，否则 `diskUsage()` 会把还没删掉的文件算进「已用」
-    var clearTask: Task<Void, Never>?
+    @ObservationIgnored var clearTask: Task<Void, Never>?
     /// 每次启动或触发磁盘清理递增，避免旧的 `waitForClear` 清掉并发新创建的 `clearTask`
-    var clearGen: UInt64 = 0
+    @ObservationIgnored var clearGen: UInt64 = 0
     /// 演示模式（Debug）：不请求网络，按文件名画一张渐变图
-    var demo = false
+    @ObservationIgnored var demo = false
 
     // 后台缓存的状态（设置页显示）
     var prefetching = false
@@ -75,9 +79,20 @@ final class ImageStore {
     }
 
     private init() {
-        cache.countLimit = 400
-        cache.totalCostLimit = 160 << 20
+        thumbCache.countLimit = 400
+        thumbCache.totalCostLimit = 60 << 20
+        largeCache.countLimit = 24
+        largeCache.totalCostLimit = 120 << 20
         AppSupport.prepare(Self.rootDiskDir)
+        #if os(iOS)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.purgeLargeMemoryCache() }
+        }
+        #endif
         // 清理旧版本（v0.4.20 及以前）平铺在 images/ 根目录的缓存文件，
         // 以及此前异常退出可能留在 tmp/originals/ 的过期临时原图；
         // 挂到 clearTask 上让首次统计磁盘占用和后台缓存都等它删完再量。
@@ -88,6 +103,15 @@ final class ImageStore {
         }
     }
 
+    private func memoryPool(for kind: ImageKind) -> NSCache<NSString, PlatformImage> {
+        kind.isLarge ? largeCache : thumbCache
+    }
+
+    /// 退入后台或收到内存警告时清空大图内存池（磁盘缓存仍在，返回后几毫秒重读），保留缩略图池避免网格闪白。
+    func purgeLargeMemoryCache() {
+        largeCache.removeAllObjects()
+    }
+
     /// 内存缓存的 key。用 Mac 的 id 而不是地址或客户端：`session.client()` 要读钥匙串，
     /// 而 `cached` 在缩略图网格和预览的 body 里每帧都会被调用。
     private func key(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> String {
@@ -96,7 +120,7 @@ final class ImageStore {
 
     /// 已经在内存里的图（不发请求）。
     func cached(_ session: RemoteSession, _ name: String, _ kind: ImageKind) -> PlatformImage? {
-        cache.object(forKey: key(session, name, kind) as NSString)
+        memoryPool(for: kind).object(forKey: key(session, name, kind) as NSString)
     }
 
     /// 申请前台加载槽位；排队期间若调用方取消，立刻退出等待并返回 false。
@@ -153,7 +177,8 @@ final class ImageStore {
     /// 连不上电脑时只认磁盘上有的，不干等网络超时；所有等待视图都取消时中止底层任务。
     func load(_ session: RemoteSession, _ name: String, _ kind: ImageKind) async -> PlatformImage? {
         let k = key(session, name, kind)
-        if let img = cache.object(forKey: k as NSString) { return img }
+        let pool = memoryPool(for: kind)
+        if let img = pool.object(forKey: k as NSString) { return img }
         if Task.isCancelled { return nil }
 
         let entry: InflightLoad
@@ -188,7 +213,8 @@ final class ImageStore {
                         let d = try await client.imageData(name, kind: kind)
                         data = d
                         if !Task.isCancelled {
-                            await Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }.value
+                            // 后台异步写盘，与 .userInitiated 解码并行，不阻塞图片上屏
+                            Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }
                         }
                     } catch {
                         // 连不上电脑或令牌已失效：同步连接状态（离线 / 未配对），避免后续图片静默失败或逐张超时
@@ -204,7 +230,7 @@ final class ImageStore {
                     return Self.decode(data)
                 }.value
                 if let img {
-                    self.cache.setObject(img, forKey: k as NSString, cost: Self.memoryCost(img))
+                    pool.setObject(img, forKey: k as NSString, cost: Self.memoryCost(img))
                 }
                 return img
             }

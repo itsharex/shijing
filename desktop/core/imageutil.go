@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -40,6 +41,45 @@ func CheckImageResolution(path string, minWidth, minHeight int) bool {
 	return ok
 }
 
+// headerBufPool 复用 32KB 文件头读取缓冲，将 ImageVerdict 的 EXIF 与尺寸解析合并为单次 Read 系统调用。
+var headerBufPool = sync.Pool{
+	New: func() any { return new([32 * 1024]byte) },
+}
+
+// prefixFileReader 将已读入内存的文件前缀与底层 *os.File 拼成同时支持 io.Reader 和 io.ReaderAt 的输入，
+// 让 image.DecodeConfig（包括需按偏移定位的 TIFF）优先命中内存，仅在头部超过 32KB 时继续读文件。
+type prefixFileReader struct {
+	head []byte
+	pos  int64
+	f    *os.File
+}
+
+func (r *prefixFileReader) Read(p []byte) (int, error) {
+	if r.pos < int64(len(r.head)) {
+		n := copy(p, r.head[r.pos:])
+		r.pos += int64(n)
+		return n, nil
+	}
+	n, err := r.f.ReadAt(p, r.pos)
+	r.pos += int64(n)
+	return n, err
+}
+
+func (r *prefixFileReader) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	if off < int64(len(r.head)) {
+		n := copy(p, r.head[off:])
+		if n == len(p) {
+			return n, nil
+		}
+		m, err := r.f.ReadAt(p[n:], off+int64(n))
+		return n + m, err
+	}
+	return r.f.ReadAt(p, off)
+}
+
 // ImageVerdict 和 CheckImageResolution 一样判断，另外给出不合格的原因（写进删除日志、显示在界面上）。
 func ImageVerdict(path string, minWidth, minHeight int) (ok bool, reason string) {
 	f, err := os.Open(path)
@@ -47,12 +87,42 @@ func ImageVerdict(path string, minWidth, minHeight int) (ok bool, reason string)
 		return false, "打不开"
 	}
 	defer f.Close()
-	// 先读 EXIF 方向：转 90° 显示的（5–8）按转过来的宽高判断（见 exifOrientation）
-	orient := exifOrientation(f)
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return false, "打不开"
+
+	bufPtr := headerBufPool.Get().(*[32 * 1024]byte)
+	defer headerBufPool.Put(bufPtr)
+
+	n, readErr := f.Read(bufPtr[:])
+	if n == 0 && readErr != nil {
+		return false, "无法解析"
 	}
-	cfg, _, err := image.DecodeConfig(f)
+	head := bufPtr[:n]
+
+	// 先从已读入的 32KB 头部解析 EXIF 方向；仅当头部不足以定位（如超大 TIFF 或 APP1 前有超长 ICC 段）时回退查文件。
+	orient := 1
+	switch {
+	case len(head) >= 8 && ((head[0] == 'I' && head[1] == 'I') || (head[0] == 'M' && head[1] == 'M')):
+		var done bool
+		if orient, done = tiffOrientationFromSlice(head); !done {
+			var h8 [8]byte
+			copy(h8[:], head[:8])
+			orient = tiffOrientationFromSeeker(f, h8)
+		}
+	case len(head) >= 2 && head[0] == 0xFF && head[1] == 0xD8:
+		var done bool
+		if orient, done = jpegOrientationFromSlice(head); !done {
+			if _, serr := f.Seek(0, io.SeekStart); serr == nil {
+				orient = exifOrientation(f)
+			}
+		}
+	}
+
+	var r io.Reader
+	if readErr == io.EOF {
+		r = bytes.NewReader(head)
+	} else {
+		r = &prefixFileReader{head: head, f: f}
+	}
+	cfg, _, err := image.DecodeConfig(r)
 	if err != nil || cfg.Height == 0 {
 		return false, "无法解析"
 	}
@@ -83,10 +153,18 @@ func walk(root string, fn func(dir string, dirs, files []string)) {
 // walkStop 与 walk 语义一致，支持在读取目录、下钻与回调前响应 stop() 信号及时中止，
 // 返回前会等待所有已派发的读目录 goroutine 退出。
 func walkStop(root string, stop func() bool, fn func(dir string, dirs, files []string)) {
+	walkStopTree(root, false, stop, fn)
+}
+
+// walkStopTree 并发遍历目录树并按先序实时回调 fn；当 wantMtime 为 true 时，
+// 在读目录的同一趟内对每个非噪声非目录条目取一次 mtime，并在遍历结束后自底向上汇总每个目录的子树最新 mtime（Unix 纳秒），
+// 避免增量筛选时对嵌套目录重复执行 ReadDir 与 lstat。
+func walkStopTree(root string, wantMtime bool, stop func() bool, fn func(dir string, dirs, files []string)) map[string]int64 {
 	stopped := func() bool { return stop != nil && stop() }
 	type node struct {
 		path        string
 		dirs, files []string
+		selfMtime   int64
 		children    []*node
 		ok          bool
 		done        chan struct{}
@@ -105,10 +183,10 @@ func walkStop(root string, stop func() bool, fn func(dir string, dirs, files []s
 			<-sem
 			return
 		}
-		dirs, files, descend, err := readDirSplit(n.path)
+		dirs, files, descend, selfMtime, err := readDirSplitMtime(n.path, wantMtime, stopped)
 		<-sem
 		if err == nil && !stopped() {
-			n.ok, n.dirs, n.files = true, dirs, files
+			n.ok, n.dirs, n.files, n.selfMtime = true, dirs, files, selfMtime
 			for _, d := range descend {
 				if stopped() {
 					break
@@ -123,7 +201,6 @@ func walkStop(root string, stop func() bool, fn func(dir string, dirs, files []s
 	top := &node{path: root, done: make(chan struct{})}
 	wg.Add(1)
 	go read(top)
-	defer wg.Wait()
 	var visit func(n *node)
 	visit = func(n *node) {
 		<-n.done
@@ -139,6 +216,27 @@ func walkStop(root string, stop func() bool, fn func(dir string, dirs, files []s
 		}
 	}
 	visit(top)
+	wg.Wait()
+	if !wantMtime || stopped() {
+		return nil
+	}
+	mtimes := map[string]int64{}
+	var agg func(n *node) int64
+	agg = func(n *node) int64 {
+		if !n.ok {
+			return 0
+		}
+		m := n.selfMtime
+		for _, c := range n.children {
+			if cm := agg(c); cm > m {
+				m = cm
+			}
+		}
+		mtimes[n.path] = m
+		return m
+	}
+	agg(top)
+	return mtimes
 }
 
 // 遍历图库与计算目录 mtime 时忽略的元数据/缓存条目：
@@ -153,33 +251,45 @@ func isIgnoredEntry(name string) bool {
 	return strings.HasPrefix(name, "._") || ignoredNames[name]
 }
 
-// readDirSplit 读一个目录，按 os.walk 的方式分出子目录（含指向目录的软链接）、文件，
-// 以及需要下钻的子目录（不含软链接）。跳过已知的系统/NAS 噪声条目。
-func readDirSplit(dir string) (dirs, files, descend []string, err error) {
+// readDirSplitMtime 读一个目录，按 os.walk 的方式分出子目录（含指向目录的软链接）、文件，
+// 以及需要下钻的子目录（不含软链接），跳过已知的系统/NAS 噪声条目。
+// wantMtime 为 true 时同步统计目录内所有非噪声非目录条目（含软链接本身，与原 dirMtimeNano 一致）的最新 mtime。
+func readDirSplitMtime(dir string, wantMtime bool, stopped func() bool) (dirs, files, descend []string, selfMtime int64, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, 0, err
 	}
 	for _, e := range entries {
-		if isIgnoredEntry(e.Name()) {
+		if stopped != nil && stopped() {
+			return nil, nil, nil, 0, nil
+		}
+		name := e.Name()
+		if isIgnoredEntry(name) {
 			continue
 		}
 		isDir := e.IsDir()
+		if wantMtime && !isDir {
+			if info, ierr := e.Info(); ierr == nil {
+				if m := info.ModTime().UnixNano(); m > selfMtime {
+					selfMtime = m
+				}
+			}
+		}
 		if !isDir && e.Type()&fs.ModeSymlink != 0 {
 			// os.walk 用 entry.is_dir()（跟随软链接）分类，但 followlinks=False 不下钻
-			if st, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && st.IsDir() {
-				dirs = append(dirs, e.Name())
+			if st, serr := os.Stat(filepath.Join(dir, name)); serr == nil && st.IsDir() {
+				dirs = append(dirs, name)
 				continue
 			}
 		}
 		if isDir {
-			dirs = append(dirs, e.Name())
-			descend = append(descend, e.Name())
+			dirs = append(dirs, name)
+			descend = append(descend, name)
 		} else {
-			files = append(files, e.Name())
+			files = append(files, name)
 		}
 	}
-	return dirs, files, descend, nil
+	return dirs, files, descend, selfMtime, nil
 }
 
 // resolvePath 等价于 Path.resolve()（strict=False）：解析存在的那部分路径里的软链接，

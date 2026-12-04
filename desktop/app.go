@@ -156,9 +156,14 @@ type app struct {
 	logRowsOnly     bool  // logRows 是按哪种筛选算出来的
 	logProblems     int   // 解析结果里问题有几行
 	// 删除记录页的两个类型标签：都关着就是全部；delClosed 记着收起来的日期（2006-01-02）
-	delFilter   bool
-	delManual   bool
-	delClosed   map[string]bool
+	delFilter    bool
+	delManual    bool
+	delClosed    map[string]bool
+	delClosedSeq uint64
+	delList      ui.ListState
+	delHeadH     float32
+	delView      deletedViewCache
+	winVisible   atomic.Bool // 主窗口是否可见（background.go / main.go 维护），隐藏时跳过 10s 横幅唤醒
 	running       bool
 	confirmingRun bool // 运行前删除原图确认框正在显示：防止重复触发叠弹
 	runStats           // 这次运行的进度和删除情况，开始运行时整体清零
@@ -461,4 +466,17 @@ func (a *app) commitState() {
 
 func (a *app) allDirs() []string {
 	return append(slices.Clone(a.cfg.FilterAndSampleDirs), a.cfg.SampleOnlyDirs...)
+}
+
+// dirCount 无分配返回已配置图库目录总数。
+func (a *app) dirCount() int {
+	return len(a.cfg.FilterAndSampleDirs) + len(a.cfg.SampleOnlyDirs)
+}
+
+// currentAutoRunHours 无分配返回当前生效的自动换壁纸间隔（小时，0 表示关闭）。
+func (a *app) currentAutoRunHours() int {
+	if a.autoIdx >= 0 && a.autoIdx < len(autoRunHours) {
+		return autoRunHours[a.autoIdx]
+	}
+	return a.cfg.AutoRunHours
 }

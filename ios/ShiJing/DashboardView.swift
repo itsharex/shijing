@@ -18,8 +18,6 @@ struct DashboardView: View {
     @State private var pendingPreview: Wallpaper?
     /// 「全部壁纸」页；同理用状态推页面，不用放在分组标题里的 NavigationLink（转屏时它被重建，推出去的页面会被弹回来）
     @State private var showAll = false
-    /// 横幅轮播现在显示的那张（nil = 电脑指定的横幅 `session.hero`）。见 `rotateHero`
-    @State private var slideName: String?
     @Environment(\.isTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
 
@@ -47,11 +45,6 @@ struct DashboardView: View {
                 }
             }
             .navigationDestination(isPresented: $showAll) { AllWallpapersView(session: session) }
-            .task(id: "\(tabActive)|\(scenePhase == .active)") {
-                guard tabActive, scenePhase == .active else { return }
-                await rotateHero()
-            }
-            .onChange(of: session.wallsRev) { slideName = nil } // 换了一批：从电脑指定的横幅重新开始
             // 小组件点进来：要看的那张（壁纸列表可能还没拉到，拉到了再打开）
             .onChange(of: session.openRequest, initial: true) { openRequested() }
             .onChange(of: session.walls) { openRequested() }
@@ -157,113 +150,34 @@ struct DashboardView: View {
         previewing = w
     }
 
-    /// 顶部的横幅卡：背景是当前壁纸里的一张（和电脑上概览顶部同一张），点击进入幻灯片模式。
-    /// 窄屏：上面露出图片，下面压一整块毛玻璃放状态和按钮。
-    /// 宽屏：图片铺满整张卡，左下角浮一块毛玻璃放状态，右下角是按钮；运行中毛玻璃撑满整行放步骤和进度。
-    @ViewBuilder
+    /// 顶部的横幅卡：背景轮播状态隔离在 `HeroCardContainer` 内，每 10 秒换图时不重建整个概览页和网格。
     private func heroCard(_ s: RemoteState, wide: Bool) -> some View {
-        let hero = shownHero
-        let canSlide = hero != nil && !s.running
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        if wide && !s.running {
-            HStack(alignment: .bottom, spacing: 16) {
-                heroPanel(s, wide: false, button: false)
-                    .padding(14)
-                    .frame(maxWidth: 520, alignment: .leading)
-                    .modifier(HeroGlass(hero: hero, shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
-                Spacer(minLength: 0)
-                if session.connection == .live {
-                    runButton(s).frame(width: 220)
+        let allowRotate = tabActive && scenePhase == .active && previewing == nil && slideshowStart == nil && !showAll && !s.running
+        return HeroCardContainer(
+            session: session,
+            running: s.running,
+            wide: wide,
+            allowRotate: allowRotate,
+            onOpenSlideshow: { slideshowStart = $0 },
+            wideIdleContent: { hero in
+                HStack(alignment: .bottom, spacing: 16) {
+                    heroPanel(s, wide: false, button: false)
+                        .padding(14)
+                        .frame(maxWidth: 520, alignment: .leading)
+                        .modifier(HeroGlass(hero: hero, shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
+                    Spacer(minLength: 0)
+                    if session.connection == .live {
+                        runButton(s).frame(width: 220)
+                    }
                 }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 230, alignment: .bottom)
-            .background { heroBackground(hero, canSlide: canSlide) }
-            .overlay(alignment: .topTrailing) {
-                if canSlide { heroSlideshowBadge.padding(14) }
-            }
-            .clipShape(shape)
-        } else {
-            VStack(spacing: 0) {
-                // 露出图片的部分：点击进入幻灯片
-                Color.clear
-                    .frame(height: wide ? 60 : (s.running ? 90 : 110))
-                    .contentShape(Rectangle())
-                    .onTapGesture { if canSlide, let hero { slideshowStart = hero } }
-                    .accessibilityAddTraits(canSlide ? .isButton : [])
-                    .accessibilityLabel(canSlide ? "进入幻灯片：\(hero?.name ?? "")" : "")
+            },
+            stackedPanel: { hero in
                 heroPanel(s, wide: wide)
                     .padding(wide ? 16 : 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(HeroGlass(hero: hero, shape: RoundedRectangle(cornerRadius: 0)))
             }
-            .background { heroBackground(hero, canSlide: canSlide) }
-            .overlay(alignment: .topTrailing) {
-                if canSlide { heroSlideshowBadge.padding(12) }
-            }
-            .clipShape(shape)
-        }
-    }
-
-    private var heroSlideshowBadge: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "play.fill")
-                .font(.system(size: 9, weight: .semibold))
-            Text("幻灯片")
-                .font(.caption2.weight(.medium))
-        }
-        .foregroundStyle(.white.opacity(0.94))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .glassBackground(in: Capsule(), tint: .black.opacity(0.24))
-        .allowsHitTesting(false)
-    }
-
-    /// 横幅背景图；点击空白处进入幻灯片模式（宽屏空闲时整张卡都是图）。
-    @ViewBuilder
-    private func heroBackground(_ hero: Wallpaper?, canSlide: Bool) -> some View {
-        if let hero {
-            WallImage(session: session, wall: hero, kind: heroKind(hero))
-                .id(hero.name) // 轮播换图时整张淡入淡出，不复用上一张的视图
-                .transition(.opacity)
-                .contentShape(Rectangle())
-                .onTapGesture { if canSlide { slideshowStart = hero } }
-        } else {
-            Color.groupedCell
-        }
-    }
-
-    /// 横幅现在显示的那张：轮播换过就是 `slideName`（被移出了就退回电脑指定的那张）。
-    private var shownHero: Wallpaper? {
-        if let slideName, let w = session.walls.first(where: { $0.name == slideName }) { return w }
-        return session.hero
-    }
-
-    /// 横幅用 1600 宽的横幅图（整批都预先缓存在手机上）；旧版桌面端没给 hero 时用大图。
-    private func heroKind(_ w: Wallpaper) -> ImageKind {
-        session.heroName != nil ? .hero : .image
-    }
-
-    /// 横幅轮播：每 10 秒换到壁纸列表里的下一张。先把下一张载好再换，换的时候淡入淡出，不闪灰底。
-    /// App 在后台、正在看大图或「全部壁纸」、电脑正在换壁纸、低电量模式时不换；载不出来的（离线且没缓存）跳过。
-    private func rotateHero() async {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(10))
-            if Task.isCancelled { return }
-            let walls = session.walls
-            guard tabActive, scenePhase == .active, previewing == nil, slideshowStart == nil, !showAll, session.state?.running != true,
-                  !ProcessInfo.processInfo.isLowPowerModeEnabled, walls.count > 1 else { continue }
-            let start = shownHero.flatMap { cur in walls.firstIndex { $0.name == cur.name } } ?? 0
-            for step in 1...min(5, walls.count - 1) {
-                let next = walls[(start + step) % walls.count]
-                guard await ImageStore.shared.load(session, next.name, heroKind(next)) != nil else { continue }
-                if Task.isCancelled { return }
-                withAnimation(.easeInOut(duration: 0.8)) {
-                    slideName = next.name == session.hero?.name ? nil : next.name
-                }
-                break
-            }
-        }
+        )
     }
 
     /// 横幅卡上的信息块：有横幅图时是一块液态玻璃（iOS 26 起），没图时退回内容区底色
@@ -596,6 +510,115 @@ struct DashboardView: View {
                 NoticeRow(icon: "clock.badge.exclamationmark",
                           title: SigningExpiry.isExpired ? "签名已经到期" : "签名\(text)",
                           detail: "免费签名 7 天到期，到期后拾景无法启动。在电脑上重新安装一次就能续上。")
+            }
+        }
+    }
+}
+
+/// 独立的概览横幅容器：隔离 10 秒自动轮播的 `slideName` 状态，避免每次轮播重建整个概览页与壁纸网格。
+private struct HeroCardContainer<WideContent: View, StackedContent: View>: View {
+    let session: RemoteSession
+    let running: Bool
+    let wide: Bool
+    let allowRotate: Bool
+    let onOpenSlideshow: (Wallpaper) -> Void
+    @ViewBuilder let wideIdleContent: (Wallpaper?) -> WideContent
+    @ViewBuilder let stackedPanel: (Wallpaper?) -> StackedContent
+
+    @State private var slideName: String?
+
+    private var shownHero: Wallpaper? {
+        if let slideName, let w = session.walls.first(where: { $0.name == slideName }) { return w }
+        return session.hero
+    }
+
+    private func heroKind(_ w: Wallpaper) -> ImageKind {
+        session.heroName != nil ? .hero : .image
+    }
+
+    var body: some View {
+        let hero = shownHero
+        let canSlide = hero != nil && !running
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        Group {
+            if wide && !running {
+                wideIdleContent(hero)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 230, alignment: .bottom)
+                    .background { heroBackground(hero, canSlide: canSlide) }
+                    .overlay(alignment: .topTrailing) {
+                        if canSlide { heroSlideshowBadge.padding(14) }
+                    }
+                    .clipShape(shape)
+            } else {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: wide ? 60 : (running ? 90 : 110))
+                        .contentShape(Rectangle())
+                        .onTapGesture { if canSlide, let hero { onOpenSlideshow(hero) } }
+                        .accessibilityAddTraits(canSlide ? .isButton : [])
+                        .accessibilityLabel(canSlide ? "进入幻灯片：\(hero?.name ?? "")" : "")
+                    stackedPanel(hero)
+                }
+                .background { heroBackground(hero, canSlide: canSlide) }
+                .overlay(alignment: .topTrailing) {
+                    if canSlide { heroSlideshowBadge.padding(12) }
+                }
+                .clipShape(shape)
+            }
+        }
+        .task(id: allowRotate) {
+            guard allowRotate else { return }
+            await rotateHero()
+        }
+        .onChange(of: session.wallsRev) { slideName = nil }
+    }
+
+    private var heroSlideshowBadge: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 9, weight: .semibold))
+            Text("幻灯片")
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.white.opacity(0.94))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .glassBackground(in: Capsule(), tint: .black.opacity(0.24))
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func heroBackground(_ hero: Wallpaper?, canSlide: Bool) -> some View {
+        if let hero {
+            WallImage(session: session, wall: hero, kind: heroKind(hero))
+                .id(hero.name)
+                .transition(.opacity)
+                .contentShape(Rectangle())
+                .onTapGesture { if canSlide { onOpenSlideshow(hero) } }
+        } else {
+            Color.groupedCell
+        }
+    }
+
+    private func rotateHero() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(10))
+            if Task.isCancelled { return }
+            #if os(iOS)
+            guard UIApplication.shared.applicationState == .active else { continue }
+            #endif
+            let walls = session.walls
+            guard allowRotate, !ProcessInfo.processInfo.isLowPowerModeEnabled, walls.count > 1 else { continue }
+            let start = shownHero.flatMap { cur in walls.firstIndex { $0.name == cur.name } } ?? 0
+            for step in 1...min(5, walls.count - 1) {
+                let next = walls[(start + step) % walls.count]
+                guard await ImageStore.shared.load(session, next.name, heroKind(next)) != nil else { continue }
+                if Task.isCancelled { return }
+                withAnimation(.easeInOut(duration: 0.8)) {
+                    slideName = next.name == session.hero?.name ? nil : next.name
+                }
+                break
             }
         }
     }

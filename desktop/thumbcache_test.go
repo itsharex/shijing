@@ -49,12 +49,19 @@ func TestThumbCache(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("应缓存两张，实际 %d", len(entries))
 	}
-	// 读缓存：原图坏了也还能读到缓存（大小、时间没变就认）
+	// 读缓存：原图坏了也还能读到缓存（大小、时间没变就认），且后台已转为 *image.RGBA 供主线程零拷贝上屏
 	fi, _ := os.Stat(a)
 	os.WriteFile(a, make([]byte, fi.Size()), 0o644)
 	os.Chtimes(a, fi.ModTime(), fi.ModTime())
-	if img := cachedScaled(a, thumbWidth); img == nil || img.Bounds().Dx() != thumbWidth {
+	hit := cachedScaled(a, thumbWidth)
+	if hit == nil || hit.Bounds().Dx() != thumbWidth {
 		t.Fatal("缓存命中时应直接读缓存")
+	}
+	if _, ok := hit.(*image.RGBA); !ok {
+		t.Fatalf("缓存命中应返回 *image.RGBA，实际 %T", hit)
+	}
+	if blurred := blurBackdrop(hit); blurred == nil || blurred.Bounds().Dx() > 96 || blurred.Bounds().Dx() == 0 {
+		t.Fatalf("预模糊背景尺寸异常: %v", blurred)
 	}
 	// 原图换了：对不上旧缓存，重新解码
 	writePNG(t, a, 600, 300)

@@ -24,7 +24,9 @@ struct SlideshowView: View {
 
     @State var current: String
     @State private var shownImage: PlatformImage?
+    @State private var wallNames: [String] = []
     @State private var order: [String] = []
+    @State private var prefetchTask: Task<Void, Never>?
     @State var playing = true
     @State private var showHUD = true
     @State private var hudToken = 0
@@ -58,7 +60,8 @@ struct SlideshowView: View {
 
     var walls: [Wallpaper] { session.walls }
     var activeList: [String] {
-        SlideshowLogic.activeList(all: walls.map(\.name), shuffle: shuffle, order: order)
+        let names = wallNames.isEmpty ? walls.map(\.name) : wallNames
+        return SlideshowLogic.activeList(all: names, shuffle: shuffle, order: order)
     }
     var currentIndex: Int {
         activeList.firstIndex(of: current) ?? 0
@@ -251,11 +254,14 @@ struct SlideshowView: View {
         .persistentSystemOverlays(showHUD ? .automatic : .hidden)
         #endif
         .onAppear {
+            wallNames = session.walls.map(\.name)
             rebuildOrderIfNeeded(keeping: current)
             syncIdleTimer()
             hudToken += 1
         }
         .onDisappear {
+            prefetchTask?.cancel()
+            prefetchTask = nil
             setIdleTimerDisabled(false)
         }
         .onChange(of: playing) { syncIdleTimer() }
@@ -266,29 +272,30 @@ struct SlideshowView: View {
                 playing = false
             }
         }
-        .onChange(of: session.state?.running) {
-            if session.state?.running == true { dismiss() }
+        .onChange(of: session.isRunning) {
+            if session.isRunning { dismiss() }
         }
-        .onChange(of: session.walls.map(\.name)) {
-            if session.walls.isEmpty {
+        .onChange(of: session.walls) { _, newWalls in
+            if newWalls.isEmpty {
                 dismiss()
                 return
             }
+            wallNames = newWalls.map(\.name)
             rebuildOrderIfNeeded(keeping: current)
         }
         // 首张图片载入
         .task {
             await loadAndShow(name: current, animated: false)
-            await prefetchNext(from: current)
+            schedulePrefetchNext(from: current)
         }
-        // 自动播放循环：间隔 / 播放状态 / 手动切图变化时重置倒计时
+        // 自动播放循环：间隔 / 播放状态 / 手动切图变化时重置倒计时；自动切图不递增 playToken，避免取消自身预取任务
         .task(id: "\(playing)|\(intervalSec)|\(shuffle)|\(playToken)|\(scenePhase == .active)") {
             guard playing, scenePhase == .active else { return }
             let sec = SlideshowLogic.normalizedInterval(intervalSec)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(sec))
                 if Task.isCancelled || !playing || scenePhase != .active { return }
-                await step(1)
+                await step(1, resetTimer: false)
             }
         }
         // 控制条自动隐藏倒计时（暂停时保持可见）
@@ -343,15 +350,17 @@ struct SlideshowView: View {
     }
 
     func rebuildOrderIfNeeded(keeping name: String) {
-        order = SlideshowLogic.buildOrder(all: walls.map(\.name), shuffle: shuffle, keeping: name)
+        let names = wallNames.isEmpty ? walls.map(\.name) : wallNames
+        order = SlideshowLogic.buildOrder(all: names, shuffle: shuffle, keeping: name)
     }
 
     /// 向前或向后切图：离线遇到未缓存图片时自动跳过，载入完成后再平滑淡入淡出。
-    func step(_ delta: Int) async {
+    /// `resetTimer` 仅在手动切图时为 true，自动播放切图不递增 `playToken`，且下一张预取在独立任务里运行不会被重置取消。
+    func step(_ delta: Int, resetTimer: Bool = true) async {
         for candidate in SlideshowLogic.stepCandidates(in: activeList, current: current, delta: delta) {
             if await loadAndShow(name: candidate, animated: true) {
-                playToken += 1
-                await prefetchNext(from: candidate)
+                if resetTimer { playToken += 1 }
+                schedulePrefetchNext(from: candidate)
                 return
             }
         }
@@ -377,9 +386,12 @@ struct SlideshowView: View {
         return true
     }
 
-    private func prefetchNext(from name: String) async {
+    private func schedulePrefetchNext(from name: String) {
         guard let next = SlideshowLogic.nextName(in: activeList, after: name) else { return }
-        _ = await ImageStore.shared.load(session, next, .image)
+        prefetchTask?.cancel()
+        prefetchTask = Task {
+            _ = await ImageStore.shared.load(session, next, .image)
+        }
     }
 
     // MARK: - 防息屏与图片桥接

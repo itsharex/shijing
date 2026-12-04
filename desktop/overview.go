@@ -35,7 +35,7 @@ func (a *app) overviewPage(c *ui.Context) {
 // hero 是概览顶部的大横幅：背景是当前壁纸里的一张图，没有壁纸时画一幅暮色山景。
 func (a *app) hero(c *ui.Context) {
 	t := c.Theme()
-	dirs := a.allDirs()
+	dirCount := a.dirCount()
 	white := ui.RGB(255, 255, 255)
 
 	box := ui.Box(c).Height(236).Radius(16).Clip().Background(duskTop)
@@ -90,7 +90,7 @@ func (a *app) hero(c *ui.Context) {
 				case a.running:
 				case strings.TrimSpace(a.cfg.DestDir) == "":
 					warn = "尚未设置壁纸文件夹，请先在「设置」中选择"
-				case n > 0 && n == len(dirs):
+				case n > 0 && n == dirCount:
 					warn = "图库目录均未挂载，连接后可在「图库」中重新检查"
 				case n > 0:
 					warn = fmt.Sprintf("%d 个目录未挂载，本次将跳过", n)
@@ -208,7 +208,7 @@ func (a *app) heroTitle() string {
 		return fmt.Sprintf("已更换 %d 张壁纸", a.last.sum.Copy.Copied)
 	case len(a.walls.all) > 0:
 		return fmt.Sprintf("%d 张壁纸", len(a.walls.all))
-	case len(a.allDirs()) == 0:
+	case a.dirCount() == 0:
 		return "先在「图库」里添加目录"
 	default:
 		return "从图库中选取壁纸"
@@ -322,7 +322,7 @@ func (a *app) thumbStrip(c *ui.Context) {
 // statStrip 是一条摘要：图库、采样（轮换进度）、自动换（打开了才有）、上次运行。画质这类纯设置不放这里。
 func (a *app) statStrip(c *ui.Context) {
 	t := c.Theme()
-	dirs := a.allDirs()
+	dirCount := a.dirCount()
 	panel(c).Row().AlignItems(ui.Stretch).Children(func() {
 		cell := func(i int, label, value, sub string, subColor ui.Color, tip string) {
 			if i > 0 {
@@ -341,14 +341,14 @@ func (a *app) statStrip(c *ui.Context) {
 
 		mountSub, mountColor := "全部可访问", t.TextMuted
 		switch n := a.unmountedCount(); {
-		case len(dirs) == 0:
+		case dirCount == 0:
 			mountSub = "未添加"
 		case n > 0:
 			mountSub, mountColor = fmt.Sprintf("%d 个未挂载", n), t.Warning
 		case a.checkingMounts():
 			mountSub = "检查中…"
 		}
-		cell(0, "图库", fmt.Sprintf("%d 个目录", len(dirs)), mountSub, mountColor, "")
+		cell(0, "图库", fmt.Sprintf("%d 个目录", dirCount), mountSub, mountColor, "")
 		value, sub, tip := fmt.Sprintf("每次 %d 张", int(a.num)), "完全随机", ""
 		switch g := a.lastGood; {
 		case a.cfg.PreferUnseen && g != nil && g.Copy.Rotated > 0 && g.Copy.Candidates > 0:
@@ -364,7 +364,7 @@ func (a *app) statStrip(c *ui.Context) {
 		cell(1, "采样", value, sub, t.TextMuted, tip)
 		// 定时自动换（设置里的「自动换壁纸」）没打开时不占一格
 		now := time.Now()
-		if h := a.buildConfig().AutoRunHours; h > 0 {
+		if h := a.currentAutoRunHours(); h > 0 {
 			cell(2, "自动换", autoRunLabel(h), "下一次 "+formatNextAuto(a.nextAutoRun(), now), t.TextMuted,
 				"应用运行期间按此间隔自动更换一批（不删除原图），可在「设置 › 自动换壁纸」里修改或关闭")
 		}

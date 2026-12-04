@@ -24,8 +24,8 @@ struct RecordsPage: View {
 
     var body: some View {
         Group {
-            if let state = session.state {
-                if state.settings != nil { // 第 3 期的接口，旧版桌面端没有
+            if session.hasState {
+                if session.hasSettings { // 第 3 期的接口，旧版桌面端没有
                     pager
                 } else {
                     List {
@@ -60,8 +60,7 @@ struct RecordsPage: View {
     }
 
     private var showsPager: Bool {
-        guard let state = session.state else { return false }
-        return state.settings != nil
+        session.hasState && session.hasSettings
     }
 
     private var picker: some View {
@@ -122,7 +121,7 @@ struct RecordLoad<T> {
 /// 三个记录页的取数逻辑是一样的：连得上就取电脑上的；取不到（或者离线）读手机上存的那份；
 /// 都没有时给一句说明。日志、删除记录、不再选只是接口和文案不同。
 @MainActor
-func loadRecord<T: Codable>(
+func loadRecord<T: Codable & Sendable>(
     _ session: RemoteSession,
     _ kind: RecordsKind,
     offlineNote: String,
@@ -245,11 +244,11 @@ struct LogView: View {
                 ProgressView()
             }
         }
-        .task(id: "\(session.state?.running ?? false)|\(session.offline)|\(tabActive)|\(scenePhase == .active)") {
+        .task(id: "\(session.isRunning)|\(session.offline)|\(tabActive)|\(scenePhase == .active)") {
             guard tabActive, scenePhase == .active else { return }
             repeat {
                 await load()
-                guard session.state?.running == true, !session.offline, !Task.isCancelled else { break }
+                guard session.isRunning, !session.offline, !Task.isCancelled else { break }
                 try? await Task.sleep(for: .seconds(2))
             } while !Task.isCancelled
         }
@@ -288,13 +287,22 @@ struct DeletionsView: View {
     @State private var kinds: Set<Kind> = []
     /// 折叠起来的日期（默认都展开）
     @State private var collapsedDays: Set<Date> = []
+    /// 缓存按天分组与格式化标题，避免每次展开折叠或无关刷新对全量记录重跑 Calendar.startOfDay
+    @State private var dayGroups: [DayGroup] = []
+
+    struct DayGroup: Identifiable {
+        let day: Date
+        let title: String
+        let items: [Deletion]
+        var id: Date { day }
+    }
 
     /// 记录的类型标签（两个可以同时选）
     enum Kind: Hashable { case filter, manual }
     /// 桌面端 core.ReasonManual 写的就是这个词，其余（包括没有原因的旧日志）都算筛选删的
     private static let manualReason = "手动删除"
 
-    private var pendingCount: Int { session.state?.pending ?? 0 }
+    private var pendingCount: Int { session.pendingCount }
 
     @ViewBuilder
     private var pendingEntrySection: some View {
@@ -317,7 +325,6 @@ struct DeletionsView: View {
     var body: some View {
         Group {
             if let list {
-                let items = shown(list.items)
                 if list.items.isEmpty && pendingCount == 0 {
                     VStack(spacing: 0) {
                         RecordsCacheHeader(session: session, at: syncedAt)
@@ -341,10 +348,10 @@ struct DeletionsView: View {
                             } footer: {
                                 Text(note(list))
                             }
-                            if items.isEmpty {
+                            if dayGroups.isEmpty {
                                 Text("没有符合筛选的记录。").foregroundStyle(.secondary)
                             }
-                            ForEach(groups(items), id: \.day) { g in
+                            ForEach(dayGroups) { g in
                                 let open = !collapsedDays.contains(g.day)
                                 Section {
                                     if open {
@@ -360,7 +367,7 @@ struct DeletionsView: View {
                                         }
                                     } label: {
                                         HStack(spacing: 6) {
-                                            Text("\(g.day.formatted(.dateTime.year().month().day().weekday())) · \(g.items.count) 张")
+                                            Text(g.title)
                                             Spacer()
                                             Image(systemName: open ? "chevron.down" : "chevron.right")
                                                 .font(.caption.weight(.semibold))
@@ -383,8 +390,9 @@ struct DeletionsView: View {
                 ProgressView()
             }
         }
-        // 连上 / 断开、以及电脑换完一批（last.at 变了）都重新取一次
-        .task(id: "\(session.offline)|\(session.state?.last?.at ?? 0)") { await load() }
+        // 连上 / 断开、以及电脑换完一批（lastRunAt 变了）都重新取一次
+        .task(id: "\(session.offline)|\(session.lastRunAt)") { await load() }
+        .onChange(of: kinds) { _, _ in rebuildGroups() }
         .refreshable { await load() }
     }
 
@@ -448,14 +456,25 @@ struct DeletionsView: View {
         return items.filter { kinds.contains(kindsOf($0)) }
     }
 
-    private func groups(_ items: [Deletion]) -> [(day: Date, items: [Deletion])] {
+    private func rebuildGroups() {
+        guard let list else {
+            dayGroups = []
+            return
+        }
+        let items = shown(list.items)
         let cal = Calendar.current
-        var out: [(day: Date, items: [Deletion])] = []
+        var raw: [(day: Date, items: [Deletion])] = []
         for d in items {
             let day = cal.startOfDay(for: d.date)
-            if out.last?.day == day { out[out.count - 1].items.append(d) } else { out.append((day, [d])) }
+            if raw.last?.day == day { raw[raw.count - 1].items.append(d) } else { raw.append((day, [d])) }
         }
-        return out
+        dayGroups = raw.map { g in
+            DayGroup(
+                day: g.day,
+                title: "\(g.day.formatted(.dateTime.year().month().day().weekday())) · \(g.items.count) 张",
+                items: g.items
+            )
+        }
     }
 
     private func load() async {
@@ -466,6 +485,7 @@ struct DeletionsView: View {
         list = r.value
         syncedAt = r.syncedAt
         error = r.error
+        rebuildGroups()
     }
 }
 
@@ -553,7 +573,7 @@ struct ExcludedView: View {
             Button("取消", role: .cancel) {}
         }
         // 连上 / 断开、电脑换完一批、或不再选名单数量变化时都重新取一次
-        .task(id: "\(session.offline)|\(session.state?.last?.at ?? 0)|\(session.state?.excluded ?? -1)") { await load() }
+        .task(id: "\(session.offline)|\(session.lastRunAt)|\(session.excludedCount)") { await load() }
         .refreshable { await load() }
     }
 

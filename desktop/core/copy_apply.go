@@ -3,12 +3,22 @@ package core
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// copyBufPool 复用 512KB 复制缓冲区，减少 SMB 大图复制的系统调用次数与每文件 32KB 临时分配。
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 512*1024)
+		return &b
+	},
+}
 
 // destName 是原图复制到壁纸文件夹后的名字（不重名时）：「上级文件夹-原名」。
 func destName(src string) string {
@@ -81,7 +91,32 @@ func translateSourceForArchive(src, smbRoot, nfsRoot string) string {
 	if smbRoot == "" || nfsRoot == "" {
 		return src
 	}
-	rel, err := filepath.Rel(resolvePath(smbRoot), resolvePath(src))
+	return translateSourceForArchiveCached(src, resolvePath(smbRoot), nfsRoot, nil)
+}
+
+func translateSourceForArchiveCached(src, resolvedSMBRoot, nfsRoot string, dirCache *sync.Map) string {
+	if resolvedSMBRoot == "" || nfsRoot == "" {
+		return src
+	}
+	var resolvedSrc string
+	if dirCache != nil {
+		// 非软链接文件只解析并缓存父目录，避免对每个路径分量重复 EvalSymlinks。
+		if st, err := os.Lstat(src); err == nil && st.Mode()&fs.ModeSymlink == 0 {
+			dir := filepath.Dir(src)
+			var rdir string
+			if v, ok := dirCache.Load(dir); ok {
+				rdir = v.(string)
+			} else {
+				rdir = resolvePath(dir)
+				dirCache.Store(dir, rdir)
+			}
+			resolvedSrc = filepath.Join(rdir, filepath.Base(src))
+		}
+	}
+	if resolvedSrc == "" {
+		resolvedSrc = resolvePath(src)
+	}
+	rel, err := filepath.Rel(resolvedSMBRoot, resolvedSrc)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return src
 	}
@@ -98,30 +133,33 @@ func cleanupNFSAppleDoubleSidecar(path string) {
 
 // copyFile 先复制内容，再尽力还原权限和时间戳。还原失败不算复制失败
 // （NAS 文件带 SF_ARCHIVED 等 flags 时修改元数据可能报错；Go 不复制 st_flags，只还原 mode 与时间戳）。
-func copyFile(src, dst string) error {
+func copyFile(src, dst string) (int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	bufPtr := copyBufPool.Get().(*[]byte)
+	written, err := io.CopyBuffer(out, in, *bufPtr)
+	copyBufPool.Put(bufPtr)
+	if err != nil {
 		out.Close()
 		_ = os.Remove(dst)
-		return err
+		return 0, err
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(dst)
-		return err
+		return 0, err
 	}
 	if st, err := in.Stat(); err == nil {
 		_ = os.Chmod(dst, st.Mode().Perm())
 		_ = os.Chtimes(dst, st.ModTime(), st.ModTime())
 	}
-	return nil
+	return written, nil
 }
 
 func relSymlink(target, linkDir, linkPath string) error {
@@ -224,14 +262,21 @@ func markReusableJobs(jobs []copyJob, prevDestBySrc map[string]string, mode stri
 }
 
 // attachArchivePlans 在归档目录清空后，串行地为每张图分配归档路径。
-func attachArchivePlans(jobs []copyJob, o CopyOptions, archiveOverride string) {
+// clearedArchives 中的目录刚被成功清空，分配文件名时无需逐张对磁盘执行 Lstat。
+func attachArchivePlans(jobs []copyJob, o CopyOptions, archiveOverride string, clearedArchives map[string]bool) {
 	if !o.ArchiveEnabled {
 		return
 	}
 	takenArchive := map[string]bool{}
-	dirReady := map[string]string{} // archiveDir → "" 可用，否则为不可用原因
+	dirReady := map[string]string{}     // archiveDir → "" 可用，否则为不可用原因
+	archiveBySrc := map[string]string{} // sourceDir → archiveDir（避免重复 resolvePath）
 	for i := range jobs {
-		ad := resolveArchiveDir(jobs[i].img.sourceDir, archiveOverride, o.ArchiveSubdirName)
+		srcDir := jobs[i].img.sourceDir
+		ad, ok := archiveBySrc[srcDir]
+		if !ok {
+			ad = resolveArchiveDir(srcDir, archiveOverride, o.ArchiveSubdirName)
+			archiveBySrc[srcDir] = ad
+		}
 		reason, seen := dirReady[ad]
 		if !seen {
 			switch parent := filepath.Dir(ad); {
@@ -248,7 +293,7 @@ func attachArchivePlans(jobs []copyJob, o CopyOptions, archiveOverride string) {
 			jobs[i].archiveErr = reason
 		} else {
 			jobs[i].archiveDir = ad
-			jobs[i].archivePath = generateFilename(jobs[i].img.path, ad, takenArchive)
+			jobs[i].archivePath = generateFilenameInSet(jobs[i].img.path, ad, takenArchive, !clearedArchives[ad])
 		}
 	}
 }
@@ -271,6 +316,11 @@ func processImages(jobs []copyJob, destDir string, o CopyOptions, rep Reporter) 
 			dests[i] = filepath.Base(j.dest)
 		}
 	}
+	var resolvedSMBRoot string
+	var archiveDirCache sync.Map
+	if o.ArchiveEnabled && o.ArchiveSMBRoot != "" && o.ArchiveNFSRoot != "" {
+		resolvedSMBRoot = resolvePath(o.ArchiveSMBRoot)
+	}
 	rep.progress(StageCopy, 0, len(jobs))
 	parallelForStop(len(jobs), copyWorkers, rep.stopped, func(i int) {
 		j := jobs[i]
@@ -288,9 +338,10 @@ func processImages(jobs []copyJob, destDir string, o CopyOptions, rep Reporter) 
 			}
 			logf("%s", msg)
 
+			var written int64
 			var err error
 			if o.Mode == "copy" {
-				err = copyFile(j.img.path, j.dest)
+				written, err = copyFile(j.img.path, j.dest)
 			} else {
 				err = relSymlink(j.img.path, destDir, j.dest)
 			}
@@ -302,9 +353,7 @@ func processImages(jobs []copyJob, destDir string, o CopyOptions, rep Reporter) 
 			nCopied.Add(1)
 			dests[i] = destName
 			if o.Mode == "copy" {
-				if st, err := os.Stat(j.dest); err == nil {
-					nBytes.Add(st.Size())
-				}
+				nBytes.Add(written)
 			}
 		}
 
@@ -315,7 +364,7 @@ func processImages(jobs []copyJob, destDir string, o CopyOptions, rep Reporter) 
 			logf("%s", j.archiveErr)
 			return
 		}
-		archiveSrc := translateSourceForArchive(j.img.path, o.ArchiveSMBRoot, o.ArchiveNFSRoot)
+		archiveSrc := translateSourceForArchiveCached(j.img.path, resolvedSMBRoot, o.ArchiveNFSRoot, &archiveDirCache)
 		// 优先硬链接；SMB 上不支持硬链接，失败时降级为相对路径软链接
 		if err := os.Link(archiveSrc, j.archivePath); err == nil {
 			cleanupNFSAppleDoubleSidecar(archiveSrc)
@@ -340,8 +389,9 @@ func validArchiveSubdir(name string) bool {
 	return !strings.ContainsAny(name, "/\\")
 }
 
-// prepareOutputDirs 同步壁纸目标目录（保留复用文件，删除其余旧条目）并清空各归档目录。
-func prepareOutputDirs(destDir string, keepNames map[string]bool, o CopyOptions, archiveOverride string, logf Logf) error {
+// prepareOutputDirs 同步壁纸目标目录（保留复用文件，删除其余旧条目）并清空各归档目录，
+// 返回本次已成功清空的归档目录集合供后续跳过磁盘重名检查。
+func prepareOutputDirs(destDir string, keepNames map[string]bool, o CopyOptions, archiveOverride string, logf Logf) (map[string]bool, error) {
 	if exists(destDir) {
 		if len(keepNames) > 0 {
 			logf("🔄 清理目标目录（原地保留 %d 张重合壁纸）…", len(keepNames))
@@ -349,13 +399,13 @@ func prepareOutputDirs(destDir string, keepNames map[string]bool, o CopyOptions,
 			logf("🔄 清空目标目录…")
 		}
 		if err := syncDestDir(destDir, keepNames); err != nil {
-			return fmt.Errorf("清空目标目录失败: %w", err)
+			return nil, fmt.Errorf("清空目标目录失败: %w", err)
 		}
 	} else if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return fmt.Errorf("创建目标目录失败: %w", err)
+		return nil, fmt.Errorf("创建目标目录失败: %w", err)
 	}
 	if !o.ArchiveEnabled {
-		return nil
+		return nil, nil
 	}
 	seen := map[string]bool{}
 	var valid []string
@@ -371,13 +421,16 @@ func prepareOutputDirs(destDir string, keepNames map[string]bool, o CopyOptions,
 		}
 		valid = append(valid, ad)
 	}
+	cleared := map[string]bool{}
 	logf("🔄 清空归档目录 (%d 个)...", len(valid))
 	for _, ad := range valid {
 		if err := clearDirectoryContents(ad); err != nil {
 			logf("⚠️ 清空归档目录失败，跳过（可能被 Finder 或其他程序占用）: %s - %v", ad, err)
+		} else {
+			cleared[ad] = true
 		}
 	}
-	return nil
+	return cleared, nil
 }
 
 // savePartialSelection 在复制中途停止时，按实际已写入或复用的文件重写选图映射，

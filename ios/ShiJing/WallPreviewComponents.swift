@@ -207,18 +207,34 @@ struct WindowMetrics: UIViewRepresentable {
 
     final class Probe: UIView {
         var onChange: ((UIEdgeInsets, CGSize) -> Void)?
+        private var delayedWork: DispatchWorkItem?
 
-        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                delayedWork?.cancel()
+                delayedWork = nil
+            } else {
+                report()
+            }
+        }
         override func layoutSubviews() { super.layoutSubviews(); report() }
         override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); report() }
 
+        deinit {
+            delayedWork?.cancel()
+        }
+
         /// 在下一轮主线程循环里再读窗口：布局进行中读到的可能还是转屏前的大小和安全区。
         /// 转屏动画结束后再读一次，外屏从横放转回竖放时，只读一次偶尔停在横放的尺寸上，
-        /// 整列按横放贴顶、压到状态栏和摄像头上（v0.4.18 用户反馈）。
+        /// 整列按横放贴顶、压到状态栏和摄像头上（v0.4.18 用户反馈）。取消旧防抖任务避免多次布局堆积回调。
         private func report() {
             guard window != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.send() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.send() }
+            delayedWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.send() }
+            delayedWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
 
         private func send() {

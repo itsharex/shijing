@@ -128,6 +128,7 @@ struct RootView: View {
             case .background:
                 discovery.setPaused(true)
                 session?.enterBackground()
+                ImageStore.shared.purgeLargeMemoryCache()
             default:
                 break
             }

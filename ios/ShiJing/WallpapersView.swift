@@ -13,6 +13,8 @@ struct WallGrid: View {
     /// 选择模式：格子上显示勾选圈，点一下照常交给 onOpen（由外面决定是勾选还是打开）
     var selecting = false
     var selected: Set<String> = []
+    /// 外部预计算好的完整列表编号（避免每次搜索或勾选重建 O(N) 字典）
+    var precomputedNumbering: [String: Int]? = nil
     /// 长按菜单里的「批量选择」；nil 时不显示这一项
     var onSelect: ((Wallpaper) -> Void)? = nil
     @State private var previewing: Wallpaper?
@@ -31,9 +33,10 @@ struct WallGrid: View {
     }
 
     /// 编号按壁纸文件夹里的完整顺序算（筛选后也要和大图预览顶部的编号对得上）。
-    /// 一次排好查表的字典，别在每个格子里去 `firstIndex` 从头找。
+    /// 优先复用调用方随 session.walls 缓存的字典，仅在未提供时退回现场构建。
     private var numbering: [String: Int]? {
         guard walls != nil else { return nil }
+        if let precomputedNumbering { return precomputedNumbering }
         var m = [String: Int](minimumCapacity: session.walls.count)
         for (i, w) in session.walls.enumerated() { m[w.id] = i + 1 }
         return m
@@ -80,48 +83,70 @@ struct WallGrid: View {
         max(1, (shown.count + columns - 1) / columns)
     }
 
-    /// 一个格子（带长按菜单、选择模式的处理）。
-    /// 删除确认挂在格子上而不是整张网格上：iPad、Duo 这种 regular 宽度上确认框是 popover，
-    /// 挂在网格上会飘到网格正中，和长按的那个格子差很远。每格都挂一份，只有被点的那格生效。
     @ViewBuilder
     private func tile(_ w: Wallpaper, number: Int) -> some View {
+        WallTileView(
+            session: session,
+            wall: w,
+            number: number,
+            showNumber: rows == nil,
+            selecting: selecting,
+            isSelected: selecting && selected.contains(w.name),
+            isActing: session.acting == w.name,
+            confirmDelete: $confirmDelete,
+            onTap: {
+                if let onOpen { onOpen(w) } else { previewing = w }
+            },
+            onSelect: onSelect
+        )
+    }
+}
+
+/// 单个壁纸缩略图格子：接收标量 `isSelected` / `isActing`，多选勾选单张时不波及网格内其余格子。
+/// 删除确认挂在每个格子自身上，确保 iPad / Duo regular 宽度上 popover 锚点紧贴长按的格子。
+private struct WallTileView: View {
+    let session: RemoteSession
+    let wall: Wallpaper
+    let number: Int
+    let showNumber: Bool
+    let selecting: Bool
+    let isSelected: Bool
+    let isActing: Bool
+    @Binding var confirmDelete: Wallpaper?
+    let onTap: () -> Void
+    let onSelect: ((Wallpaper) -> Void)?
+
+    var body: some View {
         Group {
             if selecting {
-                cell(w, number: number)
+                cell
             } else {
-                cell(w, number: number)
+                cell
                     .contextMenu {
-                        WallActionButtons(session: session, wall: w, confirmDelete: $confirmDelete)
+                        WallActionButtons(session: session, wall: wall, confirmDelete: $confirmDelete)
                         if let onSelect {
                             Divider()
-                            Button("批量选择", systemImage: "checkmark.circle") { onSelect(w) }
+                            Button("批量选择", systemImage: "checkmark.circle") { onSelect(wall) }
                         }
                     } preview: {
-                        WallImage(session: session, wall: w, kind: .image, contentMode: .fit)
+                        WallImage(session: session, wall: wall, kind: .image, contentMode: .fit)
                             .frame(width: 320, height: 200)
                     }
             }
         }
         .deleteOriginalDialog(session: session, wall: Binding(
-            get: { confirmDelete?.id == w.id ? confirmDelete : nil },
+            get: { confirmDelete?.id == wall.id ? confirmDelete : nil },
             set: { if $0 == nil { confirmDelete = nil } }))
     }
 
-    private func cell(_ w: Wallpaper, number: Int) -> some View {
-        Button {
-            if let onOpen { onOpen(w) } else { previewing = w }
-        } label: {
-            // 格子尺寸只由 16:10 这个比例定，图片放在 overlay 里填满、超出裁掉。
-            // 以前把 aspectRatio(.fill) 直接挂在 WallImage 上，格子高度随图片自身比例和
-            // 加载状态变化：加载完的图和占位块高度不一致，同一行里有的格子矮一截、有的图浮在网格外面
-            // （Duo 外屏概览实测出现过）。
+    private var cell: some View {
+        Button(action: onTap) {
             Color.clear
                 .aspectRatio(16 / 10, contentMode: .fit)
-                .overlay { WallImage(session: session, wall: w) }
+                .overlay { WallImage(session: session, wall: wall) }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .bottomTrailing) {
-                    // 「全部壁纸」页标上编号，和大图预览顶部的编号一致，方便对照着找
-                    if rows == nil {
+                    if showNumber {
                         Text("\(number)")
                             .font(.caption2.monospacedDigit().weight(.medium))
                             .foregroundStyle(.white)
@@ -133,8 +158,8 @@ struct WallGrid: View {
                 .overlay(alignment: .topTrailing) {
                     if selecting {
                         ZStack {
-                            Circle().fill(selected.contains(w.name) ? Color.accentColor : .black.opacity(0.35))
-                            if selected.contains(w.name) {
+                            Circle().fill(isSelected ? Color.accentColor : .black.opacity(0.35))
+                            if isSelected {
                                 Image(systemName: "checkmark").font(.caption2.bold()).foregroundStyle(.white)
                             }
                         }
@@ -143,10 +168,10 @@ struct WallGrid: View {
                     }
                 }
                 .overlay {
-                    if selecting, selected.contains(w.name) {
+                    if isSelected {
                         RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
                     }
-                    if session.acting == w.name {
+                    if isActing {
                         RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.4))
                         ProgressView().tint(.white)
                     }
@@ -154,8 +179,8 @@ struct WallGrid: View {
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(w.name)
-        .accessibilityAddTraits(selecting && selected.contains(w.name) ? .isSelected : [])
+        .accessibilityLabel(wall.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -170,10 +195,16 @@ struct AllWallpapersView: View {
     @State private var selected: Set<String> = []
     @State private var previewing: Wallpaper?
     @State private var busy = false
+    /// 随 session.walls 变更一次性预计算的目录映射、排序目录、编号和筛选结果
+    @State private var folderByWall: [String: String] = [:]
+    @State private var folderCounts: [String: Int] = [:]
+    @State private var sortedFolders: [String] = []
+    @State private var numbering: [String: Int] = [:]
+    @State private var filtered: [Wallpaper] = []
+    @State private var indexed = false
 
     var body: some View {
-        // 过滤只在每次渲染时算一遍（原来 body 和 title 各算一次）
-        let list = filtered
+        let list = indexed ? filtered : session.walls
         ScrollView {
             if !session.walls.isEmpty {
                 HStack {
@@ -211,6 +242,7 @@ struct AllWallpapersView: View {
                     walls: list,
                     selecting: selecting,
                     selected: selected,
+                    precomputedNumbering: numbering,
                     onSelect: { w in
                         selecting = true
                         selected = [w.name]
@@ -238,12 +270,16 @@ struct AllWallpapersView: View {
         .fullScreenCoverCompat(item: $previewing) { w in
             WallPreview(session: session, startName: w.name)
         }
-        #if DEBUG
         .onAppear {
+            rebuildIndex()
+            #if DEBUG
             // 截图用：-demoSelect 直接摆出多选的样子
             if selecting, selected.isEmpty { selected = Set(session.walls.prefix(3).map(\.name)) }
+            #endif
         }
-        #endif
+        .onChange(of: session.walls) { _, _ in rebuildIndex() }
+        .onChange(of: query) { _, _ in rebuildFiltered() }
+        .onChange(of: folder) { _, _ in rebuildFiltered() }
     }
 
     private func title(count: Int) -> String {
@@ -254,41 +290,57 @@ struct AllWallpapersView: View {
         return "全部壁纸（\(session.walls.count)）"
     }
 
-    /// 原图所在的目录（去掉 /Volumes/xxx 挂载点，最多留两级，不然菜单里放不下）
-    private func folderName(of w: Wallpaper) -> String? {
+    /// 原图所在的目录（纯 Swift 路径切分，去掉 /Volumes/xxx 挂载点，最多留两级，不然菜单里放不下）
+    private static func folderName(of w: Wallpaper) -> String? {
         guard let src = w.source, !src.isEmpty else { return nil }
-        var comps = ((src as NSString).deletingLastPathComponent as NSString).pathComponents.filter { $0 != "/" }
+        guard let lastSlash = src.lastIndex(of: "/") else { return "根目录" }
+        var comps = src[..<lastSlash].split(separator: "/")
         if comps.count >= 2, comps[0] == "Volumes" { comps.removeFirst(2) }
         if comps.count > 2 { comps = Array(comps.suffix(2)) }
         return comps.isEmpty ? "根目录" : comps.joined(separator: "/")
     }
 
-    /// 每个目录有几张（按整个列表算，筛选菜单不跟着搜索词变）
-    private var folderCounts: [String: Int] {
+    private func rebuildIndex() {
+        let walls = session.walls
+        var byWall = [String: String](minimumCapacity: walls.count)
         var counts: [String: Int] = [:]
-        for w in session.walls {
-            guard let f = folderName(of: w) else { continue }
-            counts[f, default: 0] += 1
+        var nums = [String: Int](minimumCapacity: walls.count)
+        for (i, w) in walls.enumerated() {
+            nums[w.id] = i + 1
+            if let f = Self.folderName(of: w) {
+                byWall[w.id] = f
+                counts[f, default: 0] += 1
+            }
         }
-        return counts
+        folderByWall = byWall
+        folderCounts = counts
+        sortedFolders = counts.keys.sorted()
+        numbering = nums
+        if let folder, counts[folder] == nil {
+            self.folder = nil
+        }
+        indexed = true
+        rebuildFiltered()
     }
 
-    private var filtered: [Wallpaper] {
-        var list = session.walls
-        if let folder {
-            list = list.filter { folderName(of: $0) == folder }
-        }
+    private func rebuildFiltered() {
+        let walls = session.walls
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty {
-            list = list.filter { $0.name.localizedCaseInsensitiveContains(q) }
+        if folder == nil, q.isEmpty {
+            filtered = walls
+            return
         }
-        return list
+        filtered = walls.filter { w in
+            if let folder, folderByWall[w.id] != folder { return false }
+            if !q.isEmpty, !w.name.localizedCaseInsensitiveContains(q) { return false }
+            return true
+        }
     }
 
     /// 目录筛选：搜索框下面那颗小胶囊，菜单里按目录挑（菜单里带每个目录的张数）。
     private var folderMenu: some View {
         let counts = folderCounts
-        let folders = counts.keys.sorted()
+        let folders = sortedFolders
         return Menu {
             Picker("目录", selection: $folder) {
                 Text("全部目录（\(session.walls.count)）").tag(String?.none)

@@ -33,7 +33,7 @@ func autoRunLabel(hours int) string {
 // nextAutoRun 是下一次自动运行的时间；没开启时返回零值。从上次运行（不论成败，含重启前从 ui_state.json
 // 恢复的记录）开始计时，从没运行过时才从应用启动开始计时。
 func (a *app) nextAutoRun() time.Time {
-	h := a.buildConfig().AutoRunHours
+	h := a.currentAutoRunHours()
 	if h <= 0 {
 		return time.Time{}
 	}
@@ -133,14 +133,18 @@ func (a *app) deleteRecords() []core.DeleteRecord {
 // deletedIn 是某个图库目录累计删除了几张（按路径前缀从删除日志里数）。
 func (a *app) deletedIn(dir string) int {
 	recs := a.deleteRecords()
-	key := strings.Join(a.allDirs(), "\x00")
+	dirs := a.allDirs()
+	key := strings.Join(dirs, "\x00")
 	if a.delCache.byDir == nil || a.delCache.dirs != key {
 		a.delCache.byDir, a.delCache.dirs = map[string]int{}, key
+		prefixes := make([]string, len(dirs))
+		for i, d := range dirs {
+			prefixes[i] = filepath.Clean(core.ExpandUser(d)) + string(filepath.Separator)
+		}
 		for _, r := range recs {
-			for _, d := range a.allDirs() {
-				prefix := filepath.Clean(core.ExpandUser(d)) + string(filepath.Separator)
+			for i, prefix := range prefixes {
 				if strings.HasPrefix(r.Path, prefix) {
-					a.delCache.byDir[d]++
+					a.delCache.byDir[dirs[i]]++
 				}
 			}
 		}
@@ -259,6 +263,41 @@ func pathInDir(p, dir string) bool {
 		return strings.HasPrefix(p, "/")
 	}
 	return p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// isSampleOnlyMatcher 预规范化当前配置里的图库目录，供批量检查整批壁纸时复用，避免 O(N×D) 重复 ExpandUser/Clean。
+func (a *app) isSampleOnlyMatcher() func(string) bool {
+	if len(a.cfg.SampleOnlyDirs) == 0 {
+		return func(string) bool { return false }
+	}
+	sampleDirs := make([]string, len(a.cfg.SampleOnlyDirs))
+	for i, raw := range a.cfg.SampleOnlyDirs {
+		sampleDirs[i] = mountKey(raw)
+	}
+	filterDirs := make([]string, len(a.cfg.FilterAndSampleDirs))
+	for i, raw := range a.cfg.FilterAndSampleDirs {
+		filterDirs[i] = mountKey(raw)
+	}
+	longest := func(p string, dirs []string) int {
+		best := 0
+		for _, d := range dirs {
+			if pathInDir(p, d) && len(d) > best {
+				best = len(d)
+			}
+		}
+		return best
+	}
+	return func(src string) bool {
+		if src == "" {
+			return false
+		}
+		p := mountKey(src)
+		sampleLen := longest(p, sampleDirs)
+		if sampleLen == 0 {
+			return false
+		}
+		return sampleLen >= longest(p, filterDirs)
+	}
 }
 
 // isSampleOnlySource 判断原图是否处于「仅采样」目录。
@@ -449,12 +488,13 @@ func (a *app) dropWall(wall string) {
 	delete(w.thumbs, wall)
 	delete(w.browse, wall)
 	if wall == w.slidePath {
-		w.slide, w.slidePath = nil, "" // 轮播显示的是这张：退回 hero，下一轮接着往后换
+		w.slide, w.slideBlur, w.slidePath = nil, nil, "" // 轮播显示的是这张：退回 hero，下一轮接着往后换
 	}
 	if wall == w.heroPath {
 		// 横幅图被移出 / 删掉了：横幅不能继续显示这张已经不在文件夹里的图。
 		// 先清掉，再在后台挑一张够宽的重新当横幅（只解这一张，不整库重扫）。
 		w.hero = nil
+		w.heroBlur = nil
 		w.heroPath = ""
 		a.reloadHero()
 	}

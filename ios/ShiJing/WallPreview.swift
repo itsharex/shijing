@@ -22,24 +22,10 @@ struct WallPreview: View {
     @State private var chrome = true
     /// 文件名（和原图路径）：上滑显示，下滑收起。关闭、分享和四个整理操作常驻，不用上滑
     @State var showsInfo = false
-
-    // 拖动：一次拖动开头判断方向，之后不变
-    /// levels：上下滑切文件名（常态上滑显示、下滑收起；全屏下滑回到常态）
-    private enum Axis { case page, dismiss, levels, pan, ignore }
-    @State private var axis: Axis?
-    @State private var dragX: CGFloat = 0
-    @State private var dragY: CGFloat = 0
-
-    // 缩放：scale/offset 是当前显示的，base* 是上次手势结束时的
-    @State private var scale: CGFloat = 1
-    @State private var baseScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var baseOffset: CGSize = .zero
-    @State private var pinching = false
-    /// 缩放后单指平移的起点（拖动中途从双指变单指时重新取）
-    @State private var panStart: CGSize?
-    /// 双击切换过「铺满 / 完整显示」（只对当前这张，翻页后恢复默认）
-    @State private var flipped = false
+    /// 正在向下拖关闭（仅在状态切换瞬间改变，不随 60–120Hz 手势位移刷新顶栏/底栏/缩略图条）
+    @State private var dismissing = false
+    /// 当前这张图本地是否存有原图缓存（异步查询，避免在 body 热路径同步调 FileManager.fileExists）
+    @State var hasCachedOriginal = false
 
     @State var screenMidX: CGFloat?
     /// 整页量到的尺寸（图片排版用）
@@ -69,17 +55,8 @@ struct WallPreview: View {
     /// 打开输编号提示框那一刻的版式尺寸（见 layoutSize）
     @State var jumpLayout = CGSize.zero
     @State var jumpText = ""
-    /// 当前这张的模糊底：图片没铺满屏幕时（竖屏看横图）显示在上下留白里，顶栏底栏浮在它上面
-    @State private var backdrop: PlatformImage?
     @Environment(\.dismiss) var dismiss
 
-    private static let pageGap: CGFloat = 16
-    private static let dismissDistance: CGFloat = 120
-    /// 翻页至少要拖的距离上限（见 finishPage）
-    private static let pageDistance: CGFloat = 80
-    private static let maxScale: CGFloat = 5
-    /// 上滑显示 / 下滑收起文件名要拖的距离
-    private static let panelDistance: CGFloat = 40
     /// 文件名开着还是收着：关预览时记住，下次打开还是上次的样子
     private static let infoOpenKey = "previewInfoOpen"
 
@@ -102,8 +79,6 @@ struct WallPreview: View {
     var walls: [Wallpaper] { session.walls }
     var index: Int? { walls.firstIndex { $0.name == current } }
     var wall: Wallpaper? { index.map { walls[$0] } }
-    private var dragProgress: CGFloat { min(max(dragY, 0) / 400, 1) }
-    private var zoomed: Bool { scale > 1.01 }
 
     /// 判断版式用的尺寸：窗口的大小，不是页面当场量到的 `screenSize`。
     /// Duo 内屏输编号跳转时要弹提示框、弹数字键盘，这期间 SwiftUI 量到的尺寸会变一下，
@@ -156,112 +131,51 @@ struct WallPreview: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-        GeometryReader { geo in
-            let size = geo.size
-            ZStack {
-                Color.black
-                if let backdrop {
-                    Image(platformImage: backdrop)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .blur(radius: 40)
-                        .overlay(Color.black.opacity(0.45))
-                        .clipped()
-                        .opacity(1 - dragProgress)
-                } else {
-                    Color.black.opacity(1 - dragProgress * 0.85)
-                }
-                pages(size)
-                    .scaleEffect(1 - dragProgress * 0.25)
-                    .offset(y: max(dragY, 0))
-            }
-            .frame(width: size.width, height: size.height)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { screenMidX = $0 }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0 != screenSize { screenSize = $0 } }
-            // 前置摄像头那块遮挡区（iPhone Duo 的挖孔，横放时跟着设备转到左边或右边）。
-            // 系统报的遮挡区不止一处（内屏横放时右上角那块状态栏也在里面），所以取离屏幕中线最远、
-            // 明显靠边的那一块——以前直接拿 `.first`，系统报的顺序一变按钮列就翻到另一边
-            //（v0.4.2 用户反馈外屏竖放偶尔跑到左边）。一块都量不到就报零，列保持在右边。
-            .onGeometryChange(for: CGRect.self) { proxy in
-                if #available(iOS 27.1, *) {
-                    let size = proxy.size
-                    let regions = proxy.reservedRegions(kind: .occlusion)
-                    let edges = regions.map(\.frame).filter {
-                        !$0.isEmpty && $0.width < size.width / 2
-                            && abs($0.midX - size.width / 2) > size.width * 0.2
-                    }
-                    return edges.max { abs($0.midX - size.width / 2) < abs($1.midX - size.width / 2) } ?? .zero
-                }
-                return .zero
-            } action: { f in
-                if f != cameraFrame { cameraFrame = f }
-            }
-            // 右上角所有遮挡区（前置摄像头、状态栏、灵动岛里的实时活动）：
-            // - 外屏竖放时状态栏竖排在右上角，有实时活动时会往下伸长，按钮列从最低处往下居中（v0.4.18）
-            // - 内屏竖放时状态栏和灵动岛横排在右上角，有实时活动时会往左伸长，顶栏右侧按左沿动态让开
-            .onGeometryChange(for: TopRightOcclusion.self) { proxy in
-                if #available(iOS 27.1, *) {
-                    let size = proxy.size
-                    let regions = proxy.reservedRegions(kind: .occlusion).map(\.frame).filter {
-                        !$0.isEmpty && $0.maxX > size.width / 2 && $0.minY < size.height / 2
-                            && $0.width < size.width * 0.85
-                    }
-                    let bottom = regions.filter { $0.midX > size.width / 2 }.map(\.maxY).max()
-                    let topMinX = regions.filter { $0.minY < 100 }.map(\.minX).min()
-                    let topWidth = topMinX.map { max(0, size.width - $0) } ?? 0
-                    return TopRightOcclusion(bottom: bottom, topWidth: topWidth)
-                }
-                return TopRightOcclusion()
-            } action: { o in
-                if o != topRightOcclusion { topRightOcclusion = o }
-            }
-            .contentShape(Rectangle())
-            // 双击和单击要互斥：分开挂两个 onTapGesture 的话，双击的第一下会先触发一次单击，
-            // 切「铺满 / 完整」时顶栏底栏也跟着闪一下。
-            .gesture(
-                ExclusiveGesture(
-                    TapGesture(count: 2).onEnded { doubleTap() },
-                    TapGesture().onEnded {
-                        // 点一下藏起 / 显示顶栏和底栏。文件名开着的话，再点回来还是开着（别顺手收掉）
-                        withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() }
-                    }
-                )
+            PreviewCanvas(
+                session: session,
+                current: $current,
+                chrome: $chrome,
+                showsInfo: $showsInfo,
+                dismissing: $dismissing,
+                screenMidX: $screenMidX,
+                screenSize: $screenSize,
+                cameraFrame: $cameraFrame,
+                topRightOcclusion: $topRightOcclusion,
+                topBarBottom: topBarBottom,
+                bottomBarTop: bottomBarTop,
+                onDismiss: { dismiss() }
             )
-            .simultaneousGesture(dragGesture(size))
-            .simultaneousGesture(magnifyGesture(size))
-        }
-        // 顶栏底栏浮在图上
-        if chrome {
-            // 顶栏、底栏、右边那一列都放进同一个 ZStack：overlay 给子视图的高度提案不一定等于整屏，
-            // 侧列想贴顶时被压到中间偏下（v0.3.168 内屏横放踩过，改了 `.frame(alignment:)` 也不动）。
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer()
-                    if let wall { bottomBar(wall) }
-                }
-                // 底部让开小横条（整页铺满了，安全区得自己留）
-                .padding(.bottom, max(24, windowSafe.bottom + 12))
-
-                // 宽屏横放：按钮照系统相册收到一竖列，放在前置摄像头那一侧（和状态栏对齐）
-                if sideColumn, let wall {
-                    HStack(spacing: 0) {
-                        if !columnOnRight {
-                            sideButtons(wall)
-                            Spacer(minLength: 0)
-                        } else {
-                            Spacer(minLength: 0)
-                            sideButtons(wall)
-                        }
+            // 顶栏底栏浮在图上
+            if chrome {
+                // 顶栏、底栏、右边那一列都放进同一个 ZStack：overlay 给子视图的高度提案不一定等于整屏，
+                // 侧列想贴顶时被压到中间偏下（v0.3.168 内屏横放踩过，改了 `.frame(alignment:)` 也不动）。
+                ZStack(alignment: .top) {
+                    VStack(spacing: 0) {
+                        topBar
+                        Spacer()
+                        if let wall { bottomBar(wall) }
                     }
-                    .frame(maxHeight: .infinity)
+                    // 底部让开小横条（整页铺满了，安全区得自己留）
+                    .padding(.bottom, max(24, windowSafe.bottom + 12))
+
+                    // 宽屏横放：按钮照系统相册收到一竖列，放在前置摄像头那一侧（和状态栏对齐）
+                    if sideColumn, let wall {
+                        HStack(spacing: 0) {
+                            if !columnOnRight {
+                                sideButtons(wall)
+                                Spacer(minLength: 0)
+                            } else {
+                                Spacer(minLength: 0)
+                                sideButtons(wall)
+                            }
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
                 }
+                .opacity(dismissing ? 0 : 1)
+                .ignoresSafeArea(.keyboard) // 输入编号时底栏别被键盘顶上去
+                .transition(.opacity)
             }
-            .opacity(axis == .dismiss ? 0 : 1)
-            .ignoresSafeArea(.keyboard) // 输入编号时底栏别被键盘顶上去
-            .transition(.opacity)
-        }
         }
         // 整页铺满：全屏页的内容区会被首页那条浮动标签栏挤窄 84pt（只有 382 宽），
         // 顶栏底栏跟着一起缩的话编号不在屏幕正中、按钮整排偏左
@@ -276,7 +190,7 @@ struct WallPreview: View {
         .preferredColorScheme(.dark)
         // 隐藏顶栏底栏时状态栏也藏掉；小屏横放（外屏、普通手机）也一样：系统本来就不显示，
         // 留着会压到右边那一列上。Duo 内屏横放不藏——系统相册在那里照样显示，列从它下面开始。
-        .statusBarHiddenCompat(!chrome || axis == .dismiss || hideStatusBarInLandscape)
+        .statusBarHiddenCompat(!chrome || dismissing || hideStatusBarInLandscape)
         // 删除确认不挂在这一层：iPad、Duo 这种 regular 宽度上确认框是 popover，挂整页会飘到屏幕中间，
         // 和按下那颗删除按钮差很远。改挂在每个版式的删除按钮上（见 topActions / sideButtons / actionRow）。
         .alert("跳到第几张", isPresented: $jumping) {
@@ -300,17 +214,20 @@ struct WallPreview: View {
         // 关掉预览：记住操作列表是开着还是收着，下次打开还是这个样子
         .onDisappear { UserDefaults.standard.set(showsInfo, forKey: Self.infoOpenKey) }
         .onAppear(perform: demoOpenDialogs)
-        .task(id: current) {
-            let store = ImageStore.shared
-            if let img = store.cached(session, current, .thumb) {
-                backdrop = img
-            } else {
-                backdrop = await store.load(session, current, .thumb)
+        .task(id: "\(current)|\(session.offline)|\(ImageStore.shared.prefetchOriginalDone)") {
+            guard session.offline else {
+                hasCachedOriginal = false
+                return
             }
+            let macID = session.macID.uuidString
+            let name = current
+            let exists = await Task.detached(priority: .userInitiated) {
+                ImageStore.cachedOriginal(macID: macID, name: name) != nil
+            }.value
+            guard !Task.isCancelled, current == name else { return }
+            hasCachedOriginal = exists
         }
     }
-
-    // MARK: 翻页
 
     /// 截图用：模拟器里点不动按钮，用启动参数直接把删除确认框弹出来，看它弹在哪
     private func demoOpenDialogs() {
@@ -321,8 +238,148 @@ struct WallPreview: View {
         #endif
     }
 
-    /// 只摆当前和左右相邻的两页（首尾相接）。身份按文件名算：翻页时相邻页只是换了位置，
-    /// 视图（连同已经解好的图）不用重建，滑动时也不会闪一下。
+    func go(to name: String) {
+        current = name
+    }
+}
+
+/// 大图预览的独立手势画布：把 60–120Hz 拖动/缩放/平移状态与静态预模糊背景隔离在子视图里，
+/// 手势过程中不触发外层顶栏、底栏、缩略图条和按钮重算。
+private struct PreviewCanvas: View {
+    let session: RemoteSession
+    @Binding var current: String
+    @Binding var chrome: Bool
+    @Binding var showsInfo: Bool
+    @Binding var dismissing: Bool
+    @Binding var screenMidX: CGFloat?
+    @Binding var screenSize: CGSize
+    @Binding var cameraFrame: CGRect
+    @Binding var topRightOcclusion: WallPreview.TopRightOcclusion
+    let topBarBottom: CGFloat
+    let bottomBarTop: CGFloat?
+    let onDismiss: () -> Void
+
+    private enum Axis { case page, dismiss, levels, pan, ignore }
+    @State private var axis: Axis?
+    @State private var dragX: CGFloat = 0
+    @State private var dragY: CGFloat = 0
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+    @State private var pinching = false
+    @State private var panStart: CGSize?
+    @State private var flipped = false
+    /// 后台预模糊好的低分辨率氛围背景图，避免手势帧上实时执行全屏 `.blur(radius: 40)`
+    @State private var backdrop: PlatformImage?
+
+    private static let pageGap: CGFloat = 16
+    private static let dismissDistance: CGFloat = 120
+    private static let pageDistance: CGFloat = 80
+    private static let maxScale: CGFloat = 5
+    private static let panelDistance: CGFloat = 40
+
+    private var walls: [Wallpaper] { session.walls }
+    private var index: Int? { walls.firstIndex { $0.name == current } }
+    private var wall: Wallpaper? { index.map { walls[$0] } }
+    private var dragProgress: CGFloat { min(max(dragY, 0) / 400, 1) }
+    private var zoomed: Bool { scale > 1.01 }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                Color.black
+                if let backdrop {
+                    Image(platformImage: backdrop)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .overlay(Color.black.opacity(0.45))
+                        .clipped()
+                        .opacity(1 - dragProgress)
+                } else {
+                    Color.black.opacity(1 - dragProgress * 0.85)
+                }
+                pages(size)
+                    .scaleEffect(1 - dragProgress * 0.25)
+                    .offset(y: max(dragY, 0))
+            }
+            .frame(width: size.width, height: size.height)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: {
+                if $0 != screenMidX { screenMidX = $0 }
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                if $0 != screenSize { screenSize = $0 }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                if #available(iOS 27.1, *) {
+                    let size = proxy.size
+                    let regions = proxy.reservedRegions(kind: .occlusion)
+                    let edges = regions.map(\.frame).filter {
+                        !$0.isEmpty && $0.width < size.width / 2
+                            && abs($0.midX - size.width / 2) > size.width * 0.2
+                    }
+                    return edges.max { abs($0.midX - size.width / 2) < abs($1.midX - size.width / 2) } ?? .zero
+                }
+                return .zero
+            } action: { f in
+                if f != cameraFrame { cameraFrame = f }
+            }
+            .onGeometryChange(for: WallPreview.TopRightOcclusion.self) { proxy in
+                if #available(iOS 27.1, *) {
+                    let size = proxy.size
+                    let regions = proxy.reservedRegions(kind: .occlusion).map(\.frame).filter {
+                        !$0.isEmpty && $0.maxX > size.width / 2 && $0.minY < size.height / 2
+                            && $0.width < size.width * 0.85
+                    }
+                    let bottom = regions.filter { $0.midX > size.width / 2 }.map(\.maxY).max()
+                    let topMinX = regions.filter { $0.minY < 100 }.map(\.minX).min()
+                    let topWidth = topMinX.map { max(0, size.width - $0) } ?? 0
+                    return WallPreview.TopRightOcclusion(bottom: bottom, topWidth: topWidth)
+                }
+                return WallPreview.TopRightOcclusion()
+            } action: { o in
+                if o != topRightOcclusion { topRightOcclusion = o }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                ExclusiveGesture(
+                    TapGesture(count: 2).onEnded { doubleTap() },
+                    TapGesture().onEnded {
+                        withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() }
+                    }
+                )
+            )
+            .simultaneousGesture(dragGesture(size))
+            .simultaneousGesture(magnifyGesture(size))
+        }
+        .onChange(of: current) { _, _ in
+            resetZoom()
+            flipped = false
+        }
+        .task(id: current) {
+            let name = current
+            let store = ImageStore.shared
+            let thumb: PlatformImage?
+            if let img = store.cached(session, name, .thumb) {
+                thumb = img
+            } else {
+                thumb = await store.load(session, name, .thumb)
+            }
+            guard !Task.isCancelled, current == name else { return }
+            guard let thumb else {
+                backdrop = nil
+                return
+            }
+            let blurred = await Task.detached(priority: .userInitiated) {
+                ImageStore.blurredBackdrop(from: thumb)
+            }.value
+            guard !Task.isCancelled, current == name else { return }
+            backdrop = blurred ?? thumb
+        }
+    }
+
     @ViewBuilder
     private func pages(_ size: CGSize) -> some View {
         let n = walls.count
@@ -343,20 +400,15 @@ struct WallPreview: View {
         }
     }
 
-    /// 完整显示时要让开的上下边距（顶栏底栏显示着的时候）。
     private func fitInsets(_ size: CGSize) -> (top: CGFloat, bottom: CGFloat) {
-        guard chrome, let b = bottomBarTop, axis != .dismiss else { return (0, 0) }
+        guard chrome, let b = bottomBarTop, !dismissing else { return (0, 0) }
         return (topBarBottom, max(0, size.height - b))
     }
 
     private func step(_ d: Int) {
         guard let i = index, !walls.isEmpty else { return }
         let n = walls.count
-        go(to: walls[(i + d + n) % n].name)
-    }
-
-    func go(to name: String) {
-        current = name
+        current = walls[(i + d + n) % n].name
         resetZoom()
         flipped = false
     }
@@ -378,21 +430,27 @@ struct WallPreview: View {
         }
     }
 
+    private func setAxis(_ next: Axis?) {
+        axis = next
+        let isDismiss = next == .dismiss
+        if dismissing != isDismiss { dismissing = isDismiss }
+    }
+
     private func dragGesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { v in
                 let t = v.translation
                 if axis == nil {
                     if zoomed || pinching {
-                        axis = .pan
+                        setAxis(.pan)
                     } else if abs(t.width) > abs(t.height) {
-                        axis = .page
+                        setAxis(.page)
                     } else if t.height < 0 {
-                        axis = chrome && !showsInfo ? .levels : .ignore // 上滑：显示文件名（全屏、已经显示着就没得上了）
+                        setAxis(chrome && !showsInfo ? .levels : .ignore)
                     } else if chrome && !showsInfo {
-                        axis = .dismiss // 常态下滑：关闭预览（图跟着手指）
+                        setAxis(.dismiss)
                     } else {
-                        axis = .levels // 文件名 / 全屏下滑：收起文件名、回到常态
+                        setAxis(.levels)
                     }
                 }
                 switch axis {
@@ -401,7 +459,7 @@ struct WallPreview: View {
                 case .dismiss:
                     dragY = t.height
                 case .pan:
-                    guard !pinching else { return } // 双指时由缩放手势管位置
+                    guard !pinching else { return }
                     if panStart == nil {
                         panStart = t
                         baseOffset = offset
@@ -415,15 +473,15 @@ struct WallPreview: View {
             }
             .onEnded { v in
                 let ended = axis
-                axis = nil
+                setAxis(nil)
                 panStart = nil
                 switch ended {
                 case .page:
                     finishPage(v, size)
                 case .dismiss:
                     if v.translation.height > Self.dismissDistance || v.predictedEndTranslation.height > Self.dismissDistance * 3 {
-                        axis = .dismiss // 留着：关闭动画里不再闪出顶栏底栏
-                        dismiss()
+                        setAxis(.dismiss)
+                        onDismiss()
                     } else {
                         withAnimation(.spring(duration: 0.3)) { dragY = 0 }
                     }
@@ -433,12 +491,12 @@ struct WallPreview: View {
                     let down = h > Self.panelDistance || p > Self.panelDistance * 3
                     withAnimation(.spring(duration: 0.35)) {
                         if up, chrome, !showsInfo {
-                            showsInfo = true // 上滑：显示文件名
+                            showsInfo = true
                         } else if down {
                             if showsInfo {
-                                showsInfo = false // 下滑：收起文件名
+                                showsInfo = false
                             } else {
-                                chrome = true // 全屏下滑：回到常态
+                                chrome = true
                             }
                         }
                     }
@@ -452,9 +510,6 @@ struct WallPreview: View {
             }
     }
 
-    /// 横向拖动松手：拖过五分之一屏或甩得够快就翻页（首尾相接），否则弹回。
-    /// 门槛按屏宽算但有上限：竖着的手机五分之一屏约 80pt，展开的内屏横着有 900 多 pt 宽，
-    /// 按比例要拖 190pt 才翻，用户嫌太费劲，所以和竖屏手机取一样的距离。
     private func finishPage(_ v: DragGesture.Value, _ size: CGSize) {
         let w = size.width
         let moved = v.translation.width
@@ -482,16 +537,13 @@ struct WallPreview: View {
         }
     }
 
-    // MARK: 缩放
-
-    /// 双指缩放：以双指开始的位置为中心放大，松手时小于原大就弹回。
     private func magnifyGesture(_ size: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { v in
                 if !pinching {
                     pinching = true
                     if axis == .page { withAnimation(.spring(duration: 0.2)) { dragX = 0 } }
-                    axis = .pan
+                    setAxis(.pan)
                     baseOffset = offset
                     baseScale = scale
                 }
@@ -505,8 +557,7 @@ struct WallPreview: View {
             }
             .onEnded { _ in
                 pinching = false
-                // 方向锁复位：否则缩放完再单指滑，会一直进入平移分支，不翻页也不关闭
-                axis = nil
+                setAxis(nil)
                 withAnimation(.spring(duration: 0.3)) {
                     if scale < 1.05 {
                         resetZoom()
@@ -520,7 +571,6 @@ struct WallPreview: View {
             }
     }
 
-    /// 平移不超出图片边缘。
     private func clamped(_ o: CGSize, _ size: CGSize) -> CGSize {
         guard let wall, let img = PreviewPage.image(session, wall) else { return .zero }
         let fill = PreviewPage.prefersFill(img.size, in: size) != flipped

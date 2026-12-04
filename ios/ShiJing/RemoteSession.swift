@@ -13,10 +13,56 @@ final class RemoteSession {
         case unpaired(String)
     }
 
+    /// 设置页专用低频切片：剔除运行中的高频进度字段（done/total/fraction/label/lastLine/deleted 等），
+    /// 避免换壁纸期间每次 SSE 进度推送都重建后台存活的设置 Tab。
+    struct SettingsSlice: Equatable {
+        var version: String
+        var running: Bool
+        var dest: String
+        var sampleCount: Int
+        var libraryDirs: Int
+        var nextAuto: Double?
+        var willDelete: Bool
+        var settings: RemoteSettings?
+        var dirs: [LibraryDir]?
+        var pendingItems: [PendingItem]?
+        var activeProfile: String?
+        var activeProfileModified: Bool?
+        var profiles: [ConfigProfile]?
+
+        var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+
+        init(_ s: RemoteState) {
+            version = s.version
+            running = s.running
+            dest = s.dest
+            sampleCount = s.sampleCount
+            libraryDirs = s.libraryDirs
+            nextAuto = s.nextAuto
+            willDelete = s.willDelete
+            settings = s.settings
+            dirs = s.dirs
+            pendingItems = s.pendingItems
+            activeProfile = s.activeProfile
+            activeProfileModified = s.activeProfileModified
+            profiles = s.profiles
+        }
+    }
+
     let macID: SavedMac.ID
     var mac: SavedMac
     var connection: Connection = .connecting
-    var state: RemoteState?
+    var state: RemoteState? {
+        didSet { syncStateSlices() }
+    }
+    /// 细粒度低频状态切片：供设置页、记录页、幻灯片等只关心部分字段的视图订阅，避免高频进度推送引发无关 Tab 重绘
+    var hasState = false
+    var hasSettings = false
+    var isRunning = false
+    var pendingCount = 0
+    var excludedCount = -1
+    var lastRunAt: Double = 0
+    var settingsSlice: SettingsSlice?
     /// 正在等「换一批」「停止」的响应
     var busy = false
     /// 上一次操作失败的原因（界面上弹提示）
@@ -34,18 +80,18 @@ final class RemoteSession {
     /// 手机现在只有蜂窝网络（没有 Wi‑Fi、有线）
     var cellularOnly = false
 
-    private let store: MacStore
+    @ObservationIgnored private let store: MacStore
     @ObservationIgnored private var conn: RemoteConnection!
     /// 上次把快照写到磁盘的时间（运行中状态更新很密，最多 5 秒写一次）
-    var lastSnapshotSave = Date.distantPast
+    @ObservationIgnored var lastSnapshotSave = Date.distantPast
     /// 正在进行的拉壁纸列表任务（合并并发调用，避免旧响应晚到覆写新列表）
-    var refreshWallsTask: Task<Bool, Never>?
-    var refreshWallsGen = 0
+    @ObservationIgnored var refreshWallsTask: Task<Bool, Never>?
+    @ObservationIgnored var refreshWallsGen = 0
     /// 顶部提示气泡的自动隐藏延时任务（新提示到来时取消旧任务，防止被提前清掉）
-    var noticeTask: Task<Void, Never>?
+    @ObservationIgnored var noticeTask: Task<Void, Never>?
     /// 删除记录条件请求缓存（命中 304 时跳过全量传输、解码与落盘）
-    var deletionsETag: String?
-    var cachedDeletions: DeletionList?
+    @ObservationIgnored var deletionsETag: String?
+    @ObservationIgnored var cachedDeletions: DeletionList?
     /// 正在保存的设置项（界面上对应那一行转圈）
     var savingSettings = false
     /// 正在下载 / 存到相册的那张
@@ -58,7 +104,24 @@ final class RemoteSession {
     var queued: [OfflineAction] = []
     var flushing = false
     /// 老用户已配对记录缺少 serverID / serviceName 时，首次连上后补齐一次
-    private var identityChecked = false
+    @ObservationIgnored private var identityChecked = false
+
+    private func syncStateSlices() {
+        let nextHasState = state != nil
+        if hasState != nextHasState { hasState = nextHasState }
+        let nextHasSettings = state?.settings != nil
+        if hasSettings != nextHasSettings { hasSettings = nextHasSettings }
+        let nextRunning = state?.running == true
+        if isRunning != nextRunning { isRunning = nextRunning }
+        let nextPending = state?.pending ?? 0
+        if pendingCount != nextPending { pendingCount = nextPending }
+        let nextExcluded = state?.excluded ?? -1
+        if excludedCount != nextExcluded { excludedCount = nextExcluded }
+        let nextLastAt = state?.last?.at ?? 0
+        if lastRunAt != nextLastAt { lastRunAt = nextLastAt }
+        let nextSlice = state.map(SettingsSlice.init)
+        if settingsSlice != nextSlice { settingsSlice = nextSlice }
+    }
 
     init(mac: SavedMac, store: MacStore) {
         self.mac = mac
@@ -200,8 +263,8 @@ final class RemoteSession {
         if wasRunning, !s.running {
             WidgetReload.all()
         }
-        state = s
-        snapshotAt = nil
+        if state != s { state = s }
+        if snapshotAt != nil { snapshotAt = nil }
         remember()
         // 在后台等的这次换完了：通知已发、快照已保存，由 RemoteConnection 立即断开；
         // 离线队列重放和记录缓存留到回到前台后处理，避免刚派发就被系统挂起截断。

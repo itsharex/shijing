@@ -115,7 +115,7 @@ func (a *app) remoteBlocked() string {
 	switch {
 	case a.running:
 		return "正在运行"
-	case len(a.allDirs()) == 0:
+	case a.dirCount() == 0:
 		return "尚未添加图库目录，请先在电脑上添加"
 	case strings.TrimSpace(a.cfg.DestDir) == "":
 		return "尚未设置壁纸文件夹，请先在电脑上设置"
@@ -238,7 +238,7 @@ func (a *app) remoteSnapshot() remoteState {
 		WallsRev:              a.remoteWallsRev(),
 		Dest:                  tildify(a.cfg.DestDir),
 		Sample:                int(a.num),
-		Library:               len(a.allDirs()),
+		Library:               a.dirCount(),
 		Settings:              a.remoteSettings(),
 		UndoName:              a.undoName(),
 		Excluded:              len(a.cfg.Excluded),
@@ -439,7 +439,7 @@ func (a *app) publishRemote() {
 	prepublished := false
 	if a.cfg.RemoteEnabled && !a.remotePublished {
 		snap := a.remoteSnapshot()
-		a.remote.publishWalls(snap.WallsRev, &a.walls, a.isSampleOnlySource)
+		a.remote.publishWalls(snap.WallsRev, &a.walls, a.isSampleOnlyMatcher())
 		if data, err := json.Marshal(snap); err == nil {
 			a.remote.publish(data)
 			prepublished = true
@@ -461,7 +461,7 @@ func (a *app) publishRemote() {
 		return
 	}
 	snap := a.remoteSnapshot()
-	a.remote.publishWalls(snap.WallsRev, &a.walls, a.isSampleOnlySource)
+	a.remote.publishWalls(snap.WallsRev, &a.walls, a.isSampleOnlyMatcher())
 	data, err := json.Marshal(snap)
 	if err != nil {
 		return

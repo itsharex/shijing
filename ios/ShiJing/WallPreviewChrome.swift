@@ -206,7 +206,7 @@ extension WallPreview {
 
     /// 单独一颗圆的整理操作（右上角那一排、竖屏右边的删除）。
     private func actionCircle(_ kind: WallActionKind, _ w: Wallpaper, size: CGFloat = 44) -> some View {
-        let enabled = kind.isEnabled(session, w)
+        let enabled = kind.isEnabled(session, w, hasCachedOriginal: hasCachedOriginal)
         return Button(role: kind.isDestructive ? .destructive : nil) {
             kind.perform(session, w, confirmDelete: $confirmDelete)
         } label: {
@@ -313,7 +313,7 @@ extension WallPreview {
     private static let pillKinds: [WallActionKind] = [.save, .remove, .exclude]
 
     private func pillButton(_ kind: WallActionKind, _ w: Wallpaper, size: CGFloat) -> some View {
-        let enabled = kind.isEnabled(session, w)
+        let enabled = kind.isEnabled(session, w, hasCachedOriginal: hasCachedOriginal)
         return Button {
             kind.perform(session, w, confirmDelete: $confirmDelete)
         } label: {

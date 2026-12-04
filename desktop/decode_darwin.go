@@ -80,12 +80,7 @@ func systemDecode(path string, width int) image.Image {
 		return nil
 	}
 	defer io.free(buf)
-	cs := io.csCreate(io.kSRGB)
-	if cs == 0 {
-		return nil
-	}
-	ctx := io.ctxCreate(buf, w, h, 8, w*4, cs, cgImageAlphaPremultipliedLast|cgBitmapByteOrder32Big)
-	io.safeRelease(cs)
+	ctx := io.ctxCreate(buf, w, h, 8, w*4, io.srgbCS, cgImageAlphaPremultipliedLast|cgBitmapByteOrder32Big)
 	if ctx == 0 {
 		return nil
 	}
@@ -124,6 +119,7 @@ type imageIO struct {
 	kWidth, kHeight, kOrient                 uintptr
 	kAlways, kTransform, kMaxSize, kCacheNow uintptr
 	kTrue, kSRGB                             uintptr
+	srgbCS                                   uintptr // 进程级复用的 sRGB CGColorSpaceRef
 	keyCallBacks, valCallBacks               uintptr
 }
 
@@ -205,6 +201,10 @@ func loadImageIO() *imageIO {
 		io.kCacheNow = constant(iio, "kCGImageSourceShouldCacheImmediately")
 		io.kTrue = constant(cf, "kCFBooleanTrue")
 		io.kSRGB = constant(cg, "kCGColorSpaceSRGB")
+		io.srgbCS = io.csCreate(io.kSRGB)
+		if io.srgbCS == 0 {
+			panic("sRGB color space unavailable")
+		}
 		io.keyCallBacks = addr(cf, "kCFTypeDictionaryKeyCallBacks")
 		io.valCallBacks = addr(cf, "kCFTypeDictionaryValueCallBacks")
 		imageIOLib = io

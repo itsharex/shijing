@@ -97,6 +97,13 @@ func (r Reporter) synced() Reporter {
 	return out
 }
 
+// scannedDir 记录筛选阶段已遍历出的单个目录及其存活图片，供 RunPipeline 传给采样阶段复用。
+type scannedDir struct {
+	root   string
+	isLeaf bool
+	images []string
+}
+
 // SortResult 是筛选步骤的结果。
 type SortResult struct {
 	Dirs      int // 实际检查的目录数（增量模式下不含跳过的）
@@ -108,6 +115,8 @@ type SortResult struct {
 	// Remaining 是不合格但还留在图库里的图（模拟运行、删除失败，包括没变化被跳过的目录里以前查出来的），
 	// 采样时要排除，否则只模拟、定时自动换（不删原图）时竖图照样会被选进壁纸。
 	Remaining []string `json:"-"`
+	// scanned 记录本次筛选已完整遍历的源目录及其存活图片，供 RunPipeline 避免在采样阶段二次遍历网络卷。
+	scanned map[string][]scannedDir
 }
 
 // CopyResult 是采样复制步骤的结果。

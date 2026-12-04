@@ -41,8 +41,9 @@ type CopyOptions struct {
 	StateFile    string // 增量状态文件，用于缓存「仅采样目录」的分辨率检查结果；为空则不缓存
 	Incremental  bool   // 为 true 且 StateFile 非空时，对未变动的「仅采样目录」复用缓存的分辨率检查结果
 	PreferUnseen bool
-	Excluded     []string // 不参与采样的原图（「不再选」）
-	Rejected     []string // 筛选查出不合格、但这次没删的原图（SortResult.Remaining），同样不参与采样
+	Excluded     []string                // 不参与采样的原图（「不再选」）
+	Rejected     []string                // 筛选查出不合格、但这次没删的原图（SortResult.Remaining），同样不参与采样
+	preScanned   map[string][]scannedDir // RunPipeline 从筛选阶段透传的已扫描目录，避免二次遍历网络卷
 }
 
 // sourceImage 是一张候选图片：它来自哪个源目录、文件路径是什么。
@@ -171,10 +172,10 @@ func directImagesSig(imgs []sourceImage) string {
 // scanImages 一次遍历同时得到扁平列表和按叶子文件夹（没有子目录的文件夹）分组的结果。
 // filter 里的源目录才做分辨率检查：先遍历拿到全部候选图片，再并发检查分辨率，最后按遍历顺序组装。
 func scanImages(sources []string, filter map[string]bool, minW, minH int, onDir func(n int), stop func() bool) imagePool {
-	return scanImagesCached(sources, filter, minW, minH, "", false, onDir, stop, nil)
+	return scanImagesCached(sources, filter, minW, minH, "", false, nil, onDir, stop, nil)
 }
 
-func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, stateFile string, incremental bool, onDir func(n int), stop func() bool, logf Logf) imagePool {
+func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, stateFile string, incremental bool, preScanned map[string][]scannedDir, onDir func(n int), stop func() bool, logf Logf) imagePool {
 	stopped := func() bool { return stop != nil && stop() }
 	type dirScan struct {
 		root   string
@@ -189,10 +190,27 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 		if stopped() {
 			return imagePool{}
 		}
+		needCheck := filter[resolvePath(src)]
+		if pre, ok := preScanned[src]; ok && !needCheck {
+			for _, pd := range pre {
+				seen++
+				if onDir != nil {
+					onDir(seen)
+				}
+				if len(pd.images) == 0 {
+					continue
+				}
+				imgs := make([]sourceImage, len(pd.images))
+				for i, p := range pd.images {
+					imgs[i] = sourceImage{src, p}
+				}
+				scanned = append(scanned, dirScan{root: pd.root, isLeaf: pd.isLeaf, imgs: imgs})
+			}
+			continue
+		}
 		if st, err := os.Stat(src); err != nil || !st.IsDir() {
 			continue
 		}
-		needCheck := filter[resolvePath(src)]
 		walkStop(src, stop, func(root string, dirs, files []string) {
 			seen++
 			if onDir != nil {
@@ -200,8 +218,8 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 			}
 			d := dirScan{root: root, isLeaf: len(dirs) == 0, check: needCheck}
 			for _, f := range files {
-				if p := filepath.Join(root, f); IsValidImage(p) {
-					d.imgs = append(d.imgs, sourceImage{src, p})
+				if IsValidImage(f) {
+					d.imgs = append(d.imgs, sourceImage{src, filepath.Join(root, f)})
 				}
 			}
 			if len(d.imgs) > 0 {
@@ -469,7 +487,7 @@ func CopySamples(o CopyOptions, rep Reporter, r *rand.Rand) (CopyResult, error) 
 	if len(filter) > 0 {
 		logf("   分辨率筛选目录: %d 个 (最小 %dx%d, 横屏)", len(filter), o.MinWidth, o.MinHeight)
 	}
-	pool := scanImagesCached(o.Sources, filter, o.MinWidth, o.MinHeight, o.StateFile, o.Incremental, func(n int) { rep.progress(StageScan, n, 0) }, rep.stopped, logf)
+	pool := scanImagesCached(o.Sources, filter, o.MinWidth, o.MinHeight, o.StateFile, o.Incremental, o.preScanned, func(n int) { rep.progress(StageScan, n, 0) }, rep.stopped, logf)
 	if rep.stopped() {
 		logf("\n⏹️ 已停止扫描")
 		return res, ErrCanceled
@@ -521,10 +539,11 @@ func CopySamples(o CopyOptions, rep Reporter, r *rand.Rand) (CopyResult, error) 
 		prevDestBySrc = prev.destBySrc
 	}
 	keepNames, _ := markReusableJobs(jobs, prevDestBySrc, o.Mode)
-	if err := prepareOutputDirs(destDir, keepNames, o, archiveOverride, logf); err != nil {
+	clearedArchives, err := prepareOutputDirs(destDir, keepNames, o, archiveOverride, logf)
+	if err != nil {
 		return res, err
 	}
-	attachArchivePlans(jobs, o, archiveOverride)
+	attachArchivePlans(jobs, o, archiveOverride, clearedArchives)
 
 	logf("🚀 开始处理图片...")
 	var dests []string

@@ -76,11 +76,13 @@ extension WallActionKind {
     /// 删除原图离线时也能点：只登记「想删」，连上电脑后还要再确认一次才真的删。
     /// 离线时「正在换壁纸」不拦整理（那份状态是断线前同步的，见下面）。
     @MainActor
-    func isEnabled(_ session: RemoteSession, _ w: Wallpaper) -> Bool {
+    func isEnabled(_ session: RemoteSession, _ w: Wallpaper, hasCachedOriginal: Bool? = nil) -> Bool {
         if !isAvailable(for: w) { return false }
         if self == .save {
             if session.saving != nil { return false }
-            return !session.offline || ImageStore.cachedOriginal(macID: session.macID.uuidString, name: w.name) != nil
+            if !session.offline { return true }
+            if let hasCachedOriginal { return hasCachedOriginal }
+            return ImageStore.cachedOriginal(macID: session.macID.uuidString, name: w.name) != nil
         }
         // 离线时整理只是把操作记下来（连上后补），不用管电脑上是不是正在换壁纸：
         // 那份状态是断开前同步的，可能早就结束了，按它禁用会让人一直点不了
@@ -215,11 +217,8 @@ struct ShareOriginalButton: View {
     @State private var loading = false
     /// 这颗按钮在屏幕上的位置，弹分享面板时当锚点用（见 SharePresenter）
     @State private var anchor: CGRect = .zero
-
-    /// 手机上存过这张的原图（离线时唯一能用的那份）
-    private var cached: URL? {
-        ImageStore.cachedOriginal(macID: session.macID.uuidString, name: wall.name)
-    }
+    /// 异步检查本地是否有原图缓存，避免 body 热路径同步调 FileManager.fileExists
+    @State private var hasCachedOriginal = false
 
     var body: some View {
         Group {
@@ -229,9 +228,22 @@ struct ShareOriginalButton: View {
                 button.buttonStyle(.bordered).buttonBorderShape(.circle)
             }
         }
-        .disabled(loading || (session.offline && cached == nil)) // 离线、手机上又没存过：下载不了
+        .disabled(loading || (session.offline && !hasCachedOriginal)) // 离线、手机上又没存过：下载不了
         .accessibilityLabel("分享原图")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor = $0 }
+        .task(id: "\(session.macID)|\(wall.name)|\(session.offline)|\(ImageStore.shared.prefetchOriginalDone)") {
+            guard session.offline else {
+                hasCachedOriginal = false
+                return
+            }
+            let macID = session.macID.uuidString
+            let name = wall.name
+            let exists = await Task.detached(priority: .userInitiated) {
+                ImageStore.cachedOriginal(macID: macID, name: name) != nil
+            }.value
+            guard !Task.isCancelled else { return }
+            hasCachedOriginal = exists
+        }
     }
 
     private var button: some View {
@@ -259,7 +271,7 @@ struct ShareOriginalButton: View {
         loading = true
         defer { loading = false }
         do {
-            if let cached {
+            if let cached = ImageStore.cachedOriginal(macID: session.macID.uuidString, name: wall.name) {
                 present(cached, deleteAfter: false) // 优先复用手机上缓存的原图，不能删
             } else {
                 let url = try await session.request { try await $0.downloadOriginal(wall.name) }

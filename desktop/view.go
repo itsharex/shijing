@@ -164,18 +164,18 @@ func (a *app) pageColumn(c *ui.Context, col ui.Element) {
 }
 
 // sidebarBackdrop 在悬浮液态玻璃侧边栏下方铺一层柔和延伸背景，模拟 macOS 26 / 27 的 backgroundExtensionEffect。
+// 使用后台一次性预模糊的低分辨率位图（shownHeroBlur），避免每帧在 Metal 后端执行离屏 glass.Blur。
 func (a *app) sidebarBackdrop(c *ui.Context, t *ui.Theme) {
 	bg := pageBg(t)
 	bandW := float32(sidebarWidth + sidebarInset*2 + 96)
-	heroBmp, _ := a.walls.shownHero()
+	blurBmp := a.walls.shownHeroBlur()
 	ui.Box(c).Absolute().Top(0).Left(0).Bottom(0).Width(bandW).Clip().Children(func() {
-		if heroBmp != nil {
+		if blurBmp != nil {
 			alpha := float32(0.32)
 			if t.Dark {
 				alpha = 0.42
 			}
-			ui.Image(c, heroBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Material(glass.Blur{Radius: 22})
+			ui.Image(c, blurBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
 		} else {
 			tint := t.Accent.Alpha(0.10)
 			if t.Dark {
@@ -246,7 +246,7 @@ func (a *app) navEntries(c *ui.Context, t *ui.Theme) []navEntry {
 			if n := a.unmountedCount(); n > 0 {
 				ui.Badge(c, fmt.Sprintf("%d 未挂载", n)).Background(t.Warning).TextColor(ui.RGB(255, 255, 255))
 			} else {
-				ui.Badge(c, fmt.Sprint(len(a.allDirs())))
+				ui.Badge(c, fmt.Sprint(a.dirCount()))
 			}
 		}},
 		{pageSettings, iconSliders, "设置", nil},
@@ -269,15 +269,14 @@ func (a *app) toggleSidebar() {
 // topBackdrop 在折叠态顶部悬浮液态玻璃导航条后方铺一层柔和的壁纸延伸色晕，向下平滑融入 pageBg。
 func (a *app) topBackdrop(c *ui.Context, t *ui.Theme) {
 	bg := pageBg(t)
-	heroBmp, _ := a.walls.shownHero()
+	blurBmp := a.walls.shownHeroBlur()
 	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(112).Clip().Children(func() {
-		if heroBmp != nil {
+		if blurBmp != nil {
 			alpha := float32(0.24)
 			if t.Dark {
 				alpha = 0.34
 			}
-			ui.Image(c, heroBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Material(glass.Blur{Radius: 22})
+			ui.Image(c, blurBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
 		}
 		topFade := float32(0.24)
 		if t.Dark {
@@ -469,7 +468,7 @@ func (a *app) sidebar(c *ui.Context, vibrant bool) {
 			if n := a.unmountedCount(); n > 0 {
 				ui.Badge(c, fmt.Sprintf("%d 未挂载", n)).Background(t.Warning).TextColor(ui.RGB(255, 255, 255))
 			} else {
-				ui.Badge(c, fmt.Sprint(len(a.allDirs())))
+				ui.Badge(c, fmt.Sprint(a.dirCount()))
 			}
 		})
 		ui.SidebarItem(c, pageSettings, iconSliders, "设置")

@@ -83,6 +83,8 @@ type remoteServer struct {
 	stopAd        func()
 	walls         wallsSnapshot // 壁纸列表（remotewalls.go），主线程发布
 	decodeSem     chan struct{} // 限制同时解码的大图张数
+	imgFlightsMu  sync.Mutex
+	imgFlights    map[string]*imgFlight
 	mainTimeout   time.Duration // onMain 等待主线程的超时（默认 mainThreadMax，测试可缩短）
 	deletionsMu   sync.Mutex
 	deletionsETag string
@@ -281,6 +283,21 @@ func (rs *remoteServer) deviceKey(r *http.Request) string {
 	return hashToken(tok)
 }
 
+// hasDeviceKey 直接按已算好的令牌哈希检查设备是否仍处于配对状态，避免 SSE 心跳重复计算 SHA-256。
+func (rs *remoteServer) hasDeviceKey(h string) bool {
+	if h == "" {
+		return false
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for _, d := range rs.devices {
+		if subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(h)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // deviceFor 返回令牌对应的设备名，令牌无效时返回 ""。
 func (rs *remoteServer) deviceFor(r *http.Request) string {
 	h := rs.deviceKey(r)
@@ -468,7 +485,7 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 
 	rc := http.NewResponseController(w)
 	send := func() bool {
-		if rs.deviceFor(r) == "" { // 在电脑上取消了配对
+		if !rs.hasDeviceKey(key) { // 在电脑上取消了配对
 			return false
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
@@ -493,7 +510,7 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 				return
 			}
 		case <-keep.C:
-			if rs.deviceFor(r) == "" {
+			if !rs.hasDeviceKey(key) {
 				return
 			}
 			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))

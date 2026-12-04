@@ -36,10 +36,12 @@ const (
 type wallpapers struct {
 	dir      string
 	hero     *ui.Bitmap // 横幅背景；没有图片时为 nil
+	heroBlur *ui.Bitmap // 侧边栏/顶栏背景延伸用的低分辨率预模糊图（免每帧 GPU Blur）
 	heroPath string     // 横幅图对应的文件，点横幅打开它的大图
 	// 轮播换上的那张（advanceHero）。heroPath 保持不变：手机遥控的横幅、缩略图网格都按它；
 	// 轮回到 heroPath 时清空，显示 hero。
 	slide     *ui.Bitmap
+	slideBlur *ui.Bitmap
 	slidePath string
 	sliding   bool // 后台正在解码下一张
 	all       []string
@@ -50,7 +52,7 @@ type wallpapers struct {
 	more      bool   // 正在后台解码更多缩略图
 	browsing  bool   // 正在后台解码壁纸页的缩略图
 	browseSeq uint64 // 壁纸页缩略图批次序号：快速切页来回时防止旧批次清掉新批次的 browsing 标志
-	// 派生缓存：避免每次重绘或发布快照都重新哈希整份壁纸列表、重算目录分组
+	// 派生缓存：避免每次重绘或发布快照都重新哈希整份壁纸列表、重算目录分组/编号/筛选结果
 	revCache       string
 	revLen         int
 	revHero        string
@@ -62,13 +64,25 @@ type wallpapers struct {
 	folderSrcLen   int
 	folders        []string
 	folderCounts   map[string]int
+	folderByPath   map[string]string
+	indexByPath    map[string]int
+	filterRev      string
+	filterSrcLen   int
+	filterQuery    string
+	filterFolder   string
+	filterList     []string
+	gridCache      []string
+	gridRev        string
+	gridThumbLen   int
 }
 
-// invalidateRev 在就地增删 all 或切换 heroPath 后清掉列表指纹和目录分组缓存。
+// invalidateRev 在就地增删 all 或切换 heroPath 后清掉列表指纹和派生缓存。
 func (w *wallpapers) invalidateRev() {
 	w.revCache = ""
 	w.remoteRevCache = ""
 	w.folderRev = ""
+	w.filterRev = ""
+	w.gridRev = ""
 }
 
 // cachedRev 返回壁纸列表指纹；all 与 heroPath 未变时直接复用缓存。
@@ -88,6 +102,110 @@ func (w *wallpapers) shownHero() (*ui.Bitmap, string) {
 		return w.slide, w.slidePath
 	}
 	return w.hero, w.heroPath
+}
+
+// shownHeroBlur 返回与 shownHero 对应的预模糊氛围背景位图（测试里只直接注入 hero 时退回 hero）。
+func (w *wallpapers) shownHeroBlur() *ui.Bitmap {
+	if w.slide != nil && w.slidePath != "" {
+		if w.slideBlur != nil {
+			return w.slideBlur
+		}
+		return w.slide
+	}
+	if w.heroBlur != nil {
+		return w.heroBlur
+	}
+	return w.hero
+}
+
+// blurBackdrop 在后台把横幅图缩到低分辨率（~96px 宽）并做 3 趟可分离盒式模糊（近似高斯模糊），
+// 生成约 23KB 的柔和氛围位图，让侧边栏与顶栏背景直接绘制，避免每帧 Metal 离屏 glass.Blur。
+func blurBackdrop(img image.Image) *image.RGBA {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return nil
+	}
+	const targetW = 96
+	w := min(targetW, b.Dx())
+	h := max(1, b.Dy()*w/b.Dx())
+	small := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), img, b, draw.Src, nil)
+	const radius = 4
+	tmp := image.NewRGBA(image.Rect(0, 0, w, h))
+	for range 3 {
+		boxBlurH(small, tmp, radius)
+		boxBlurV(tmp, small, radius)
+	}
+	return small
+}
+
+func boxBlurH(src, dst *image.RGBA, r int) {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	stride := src.Stride
+	div := 2*r + 1
+	for y := range h {
+		row := y * stride
+		var sr, sg, sb, sa int
+		for dx := -r; dx <= r; dx++ {
+			x := min(max(dx, 0), w-1)
+			o := row + x*4
+			sr += int(src.Pix[o])
+			sg += int(src.Pix[o+1])
+			sb += int(src.Pix[o+2])
+			sa += int(src.Pix[o+3])
+		}
+		for x := range w {
+			o := row + x*4
+			dst.Pix[o] = uint8(sr / div)
+			dst.Pix[o+1] = uint8(sg / div)
+			dst.Pix[o+2] = uint8(sb / div)
+			dst.Pix[o+3] = uint8(sa / div)
+			remX := min(max(x-r, 0), w-1)
+			addX := min(max(x+r+1, 0), w-1)
+			ro := row + remX*4
+			ao := row + addX*4
+			sr += int(src.Pix[ao]) - int(src.Pix[ro])
+			sg += int(src.Pix[ao+1]) - int(src.Pix[ro+1])
+			sb += int(src.Pix[ao+2]) - int(src.Pix[ro+2])
+			sa += int(src.Pix[ao+3]) - int(src.Pix[ro+3])
+		}
+	}
+}
+
+func boxBlurV(src, dst *image.RGBA, r int) {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	stride := src.Stride
+	div := 2*r + 1
+	for x := range w {
+		col := x * 4
+		var sr, sg, sb, sa int
+		for dy := -r; dy <= r; dy++ {
+			y := min(max(dy, 0), h-1)
+			o := y*stride + col
+			sr += int(src.Pix[o])
+			sg += int(src.Pix[o+1])
+			sb += int(src.Pix[o+2])
+			sa += int(src.Pix[o+3])
+		}
+		for y := range h {
+			o := y*stride + col
+			dst.Pix[o] = uint8(sr / div)
+			dst.Pix[o+1] = uint8(sg / div)
+			dst.Pix[o+2] = uint8(sb / div)
+			dst.Pix[o+3] = uint8(sa / div)
+			remY := min(max(y-r, 0), h-1)
+			addY := min(max(y+r+1, 0), h-1)
+			ro := remY*stride + col
+			ao := addY*stride + col
+			sr += int(src.Pix[ao]) - int(src.Pix[ro])
+			sg += int(src.Pix[ao+1]) - int(src.Pix[ro+1])
+			sb += int(src.Pix[ao+2]) - int(src.Pix[ro+2])
+			sa += int(src.Pix[ao+3]) - int(src.Pix[ro+3])
+		}
+	}
 }
 
 // firstWideImage 从候选路径中解码出第一张宽度不小于 thumbWidth*2 的图片（用于横幅）。
@@ -135,6 +253,10 @@ func (a *app) advanceHero() {
 	w.sliding = true
 	go func() {
 		img, path := firstWideImage(candidates)
+		var blurImg *image.RGBA
+		if img != nil {
+			blurImg = blurBackdrop(img)
+		}
 		a.update(func() {
 			w := &a.walls
 			w.sliding = false
@@ -142,22 +264,35 @@ func (a *app) advanceHero() {
 				return // 期间换了一批、移出了这张，或者后面几张都读不了
 			}
 			if path == w.heroPath {
-				w.slide, w.slidePath = nil, ""
+				w.slide, w.slideBlur, w.slidePath = nil, nil, ""
 				return
 			}
 			w.slide, w.slidePath = ui.NewBitmap(img), path
+			if blurImg != nil {
+				w.slideBlur = ui.NewBitmap(blurImg)
+			} else {
+				w.slideBlur = nil
+			}
 		})
 	}()
 }
 
 // grid 是缩略图网格里的图片：all 去掉读不了的，从第一张开始。横幅会轮播整批，所以横幅图也在网格里。
+// 按列表指纹和 thumbs 数量缓存结果，避免概览页每帧重复分配。
 func (w *wallpapers) grid() []string {
+	rev := w.cachedRev()
+	if w.gridRev == rev && w.gridThumbLen == len(w.thumbs) && w.gridCache != nil {
+		return w.gridCache
+	}
 	g := make([]string, 0, len(w.all))
 	for _, p := range w.all {
 		if bmp, tried := w.thumbs[p]; !tried || bmp != nil {
 			g = append(g, p)
 		}
 	}
+	w.gridCache = g
+	w.gridRev = rev
+	w.gridThumbLen = len(w.thumbs)
 	return g
 }
 
@@ -165,6 +300,7 @@ func (w *wallpapers) grid() []string {
 type scannedWallpapers struct {
 	dir      string
 	hero     image.Image
+	heroBlur image.Image
 	heroPath string
 	all      []string
 	thumbs   map[string]image.Image // 值为 nil 表示读不了
@@ -191,7 +327,7 @@ func scanWallpapers(dir string) scannedWallpapers {
 	for _, f := range files {
 		img := cachedScaled(f, heroWidth)
 		if img != nil && img.Bounds().Dx() >= thumbWidth*2 {
-			res.hero, res.heroPath = img, f
+			res.hero, res.heroBlur, res.heroPath = img, blurBackdrop(img), f
 			res.thumbs[f] = shrink(img, thumbWidth) // 横幅图也在网格里，缩略图直接从它缩
 			break
 		}
@@ -207,28 +343,39 @@ func scanWallpapers(dir string) scannedWallpapers {
 		}
 	}
 	maps.Copy(res.thumbs, decodeThumbs(todo))
-	pruneThumbCache(files)
+	pruneThumbCacheAsync(files)
 	return res
 }
 
 // shuffleStable 把图片排成看起来随机、但每次打开都一样的顺序：按文件名的哈希排。
 // 不换一批时顺序不变，方便一张张筛；移出一张也不会打乱其余的先后。每一批的文件名不同，所以每批的顺序各不相同。
 func shuffleStable(files []string) {
-	key := func(f string) uint64 {
-		h := fnv.New64a()
-		h.Write([]byte(filepath.Base(f)))
-		return h.Sum64()
+	if len(files) < 2 {
+		return
 	}
-	slices.SortStableFunc(files, func(x, y string) int {
-		kx, ky := key(x), key(y)
+	type keyed struct {
+		path string
+		hash uint64
+	}
+	items := make([]keyed, len(files))
+	h := fnv.New64a()
+	for i, f := range files {
+		h.Reset()
+		h.Write([]byte(filepath.Base(f)))
+		items[i] = keyed{path: f, hash: h.Sum64()}
+	}
+	slices.SortStableFunc(items, func(x, y keyed) int {
 		switch {
-		case kx < ky:
+		case x.hash < y.hash:
 			return -1
-		case kx > ky:
+		case x.hash > y.hash:
 			return 1
 		}
 		return 0
 	})
+	for i, it := range items {
+		files[i] = it.path
+	}
 }
 
 // decodeThumbs 并发解码 files 的缩略图；读不了的值为 nil。
@@ -270,7 +417,7 @@ func loadScaled(path string, width int) image.Image {
 	if err != nil {
 		return nil
 	}
-	return shrink(img, width)
+	return toRGBA(shrink(img, width))
 }
 
 // shrink 先用快速的近似双线性缩到目标的两倍，再用 Catmull-Rom 精缩：
@@ -310,6 +457,9 @@ func (a *app) loadWallpapers() {
 			if s.hero != nil {
 				w.hero = ui.NewBitmap(s.hero)
 			}
+			if s.heroBlur != nil {
+				w.heroBlur = ui.NewBitmap(s.heroBlur)
+			}
 			a.walls = w
 			a.endWallSelection() // 换了一批，之前勾选的都对不上了
 			// 加载期间改了壁纸文件夹、或者又跑完一批：按最新的再读一次
@@ -342,6 +492,10 @@ func (a *app) reloadHero() {
 	gen := a.wallsGen
 	go func() {
 		img, path := firstWideImage(candidates)
+		var blurImg *image.RGBA
+		if img != nil {
+			blurImg = blurBackdrop(img)
+		}
 		a.update(func() {
 			if a.walls.dir != dir || a.wallsGen != gen {
 				return // 期间重新读过壁纸文件夹，那次会自己定横幅
@@ -354,10 +508,14 @@ func (a *app) reloadHero() {
 				return
 			}
 			a.walls.hero = nil
+			a.walls.heroBlur = nil
 			a.walls.heroPath = path
 			a.walls.invalidateRev()
 			if img != nil {
 				a.walls.hero = ui.NewBitmap(img)
+			}
+			if blurImg != nil {
+				a.walls.heroBlur = ui.NewBitmap(blurImg)
 			}
 		})
 	}()
@@ -411,8 +569,9 @@ func (a *app) loadMoreThumbs(want int) {
 	if w.more || w.loading || a.update == nil {
 		return
 	}
+	g := w.grid()
 	var todo []string
-	for _, p := range w.grid()[:min(want, maxThumbs, len(w.grid()))] {
+	for _, p := range g[:min(want, maxThumbs, len(g))] {
 		if _, tried := w.thumbs[p]; !tried {
 			todo = append(todo, p)
 		}
@@ -431,6 +590,7 @@ func (a *app) loadMoreThumbs(want int) {
 			}
 			w.more = false
 			storeBitmaps(&w.thumbs, w.all, imgs)
+			w.gridRev = "" // 读不了的条目写入 nil 后需刷新网格列表
 		})
 	}()
 }

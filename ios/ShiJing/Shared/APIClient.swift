@@ -27,17 +27,23 @@ struct APIClient: Sendable {
         self.token = token
     }
 
-    private static let session: URLSession = {
+    private static func makeSession(maxConnections: Int) -> URLSession {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30 // 事件流每 15 秒有一次保活，不会被这个超时打断
         cfg.waitsForConnectivity = false
+        cfg.httpMaximumConnectionsPerHost = maxConnections
         // 图片自己有磁盘缓存（ImageStore 的 images/），系统的 HTTP 缓存再存一份纯属重复：
         // 默认容量几十 MB 级，几百张 2732 宽的图根本装不下，命中率低还把磁盘占着。
         // 小组件一直是这样关的，App 也一起关掉；旧的缓存由 ShiJingApp 启动时清一次。
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
-    }()
+    }
+
+    /// 拆分为三条独立连接池，避免 HTTP/1.1 单主机 4 连接被 SSE + 3 路后台原图预取占满而饿死前台控制与看图。
+    private static let controlSession = makeSession(maxConnections: 6)
+    private static let imageSession = makeSession(maxConnections: 6)
+    private static let prefetchSession = makeSession(maxConnections: 3)
 
     /// 每次解码新建一个：JSONDecoder 不是为并发使用设计的，而请求、事件流、
     /// 小组件会同时在解不同的响应（事件流在轮询循环里、图片在并发任务里）。
@@ -63,7 +69,7 @@ struct APIClient: Sendable {
     private static let logger = Logger(subsystem: "com.love1017best.shijing", category: "APIClient")
 
     private func send<T: Decodable>(_ req: URLRequest, as: T.Type) async throws -> T {
-        let (data, resp) = try await Self.session.data(for: req)
+        let (data, resp) = try await Self.controlSession.data(for: req)
         try Self.check(resp, data: data)
         do {
             return try Self.makeDecoder().decode(T.self, from: data)
@@ -131,9 +137,11 @@ struct APIClient: Sendable {
     }
 
     /// 一张壁纸的 JPEG：缩略图或大图。小组件会传一个更短的超时（见 TimelineMaker 的时间预算）。
-    func imageData(_ name: String, kind: ImageKind, timeout: TimeInterval? = nil) async throws -> Data {
+    /// `prefetch` 为 true 时使用独立的后台预取连接池，不挤占前台看图和控制请求。
+    func imageData(_ name: String, kind: ImageKind, timeout: TimeInterval? = nil, prefetch: Bool = false) async throws -> Data {
         let req = request("GET", "api/wallpapers/\(name)/\(kind.rawValue)", timeout: timeout ?? (kind.isLarge ? 30 : 15))
-        let (data, resp) = try await Self.session.data(for: req)
+        let session = prefetch ? Self.prefetchSession : Self.imageSession
+        let (data, resp) = try await session.data(for: req)
         try Self.check(resp, data: data)
         return data
     }
@@ -210,7 +218,7 @@ struct APIClient: Sendable {
         if let etag, !etag.isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
-        let (data, resp) = try await Self.session.data(for: req)
+        let (data, resp) = try await Self.controlSession.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode == 304 {
             return nil
         }
@@ -228,9 +236,10 @@ struct APIClient: Sendable {
     /// 下载壁纸的原文件到临时目录（文件名不变），分享 / 存相册用。
     /// 超时按「多久没收到数据」算（URLSession 的 request timeout 就是这个意思），
     /// 所以 30 秒够传几十 MB；连不上电脑时也只要等这么久，不用原来的 120 秒（点一下干等两分钟）。
-    func downloadOriginal(_ name: String) async throws -> URL {
+    func downloadOriginal(_ name: String, prefetch: Bool = false) async throws -> URL {
         let req = request("GET", "api/wallpapers/\(name)/original", timeout: 30)
-        let (tmp, resp) = try await Self.session.download(for: req)
+        let session = prefetch ? Self.prefetchSession : Self.imageSession
+        let (tmp, resp) = try await session.download(for: req)
         // 只有文件很小（多半是错误响应的文字）时才读进内存——原图有几十 MB，不能整份读
         let attrs = try? FileManager.default.attributesOfItem(atPath: tmp.path)
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? Int.max
@@ -256,7 +265,7 @@ struct APIClient: Sendable {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let (bytes, resp) = try await Self.session.bytes(for: req)
+                    let (bytes, resp) = try await Self.controlSession.bytes(for: req)
                     if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                         var errData = Data()
                         errData.reserveCapacity(512)
@@ -269,11 +278,12 @@ struct APIClient: Sendable {
                     } else {
                         try Self.check(resp, data: nil)
                     }
+                    let decoder = Self.makeDecoder()
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data: ") else { continue } // 「: ping」保活行
                         let json = Data(line.dropFirst(6).utf8)
                         do {
-                            let s = try Self.makeDecoder().decode(RemoteState.self, from: json)
+                            let s = try decoder.decode(RemoteState.self, from: json)
                             continuation.yield(s)
                         } catch {
                             Self.logger.error("SSE 状态帧解码失败: \(String(describing: error), privacy: .public)")

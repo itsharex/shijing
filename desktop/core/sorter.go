@@ -1,45 +1,15 @@
 package core
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
-
-// dirMtimeNano 返回目录里"有意义的文件"的最新 mtime（Unix 纳秒），递归子目录，
-// 跳过已知噪声条目（定义见 imageutil.go 的 isIgnoredEntry）。不用目录自身的 mtime。
-func dirMtimeNano(dir string) int64 {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	var maxNano int64
-	for _, e := range entries {
-		if isIgnoredEntry(e.Name()) {
-			continue
-		}
-		if e.IsDir() { // DirEntry 来自 lstat，软链接不算目录，与 is_dir(follow_symlinks=False) 一致
-			if m := dirMtimeNano(filepath.Join(dir, e.Name())); m > maxNano {
-				maxNano = m
-			}
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		if m := info.ModTime().UnixNano(); m > maxNano {
-			maxNano = m
-		}
-	}
-	return maxNano
-}
 
 type thresholds struct {
 	MinWidth  int `json:"min_width"`
@@ -98,7 +68,7 @@ func loadState(path string) sorterState {
 }
 
 func saveState(path string, s sorterState) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
@@ -128,6 +98,33 @@ func LogDeletion(logPath, file string, minW, minH int, reason string) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "%s\t(阈值 %dx%d)\t%s\t%s\n", time.Now().Format(time.RFC3339), minW, minH, file, reason)
+}
+
+// deleteLogWriter 在批量筛选删图时复用单个追加句柄，避免每删一张图都 open/close 一次文件。
+type deleteLogWriter struct {
+	path string
+	f    *os.File
+}
+
+func (w *deleteLogWriter) write(file string, minW, minH int, reason string) {
+	if w.path == "" {
+		return
+	}
+	if w.f == nil {
+		f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return
+		}
+		w.f = f
+	}
+	fmt.Fprintf(w.f, "%s\t(阈值 %dx%d)\t%s\t%s\n", time.Now().Format(time.RFC3339), minW, minH, file, reason)
+}
+
+func (w *deleteLogWriter) close() {
+	if w.f != nil {
+		_ = w.f.Close()
+		w.f = nil
+	}
 }
 
 // ReasonManual 是手动删除（预览 / 右键菜单 / 手机上的「删除图库里的原图」）记进日志的原因；
@@ -166,23 +163,35 @@ func parseDeleteLogTime(s string) (time.Time, error) {
 
 // ReadDeleteLog 读出删除日志，按时间从新到旧排列（同一秒内保留后写入的在前）。文件不存在时返回 nil。
 func ReadDeleteLog(logPath string) []DeleteRecord {
-	data, err := os.ReadFile(logPath)
+	f, err := os.Open(logPath)
 	if err != nil {
 		return nil
 	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var out []DeleteRecord
-	for _, line := range strings.Split(string(data), "\n") {
-		parts := strings.Split(line, "\t")
-		if len(parts) < 3 {
+	for sc.Scan() {
+		line := sc.Text()
+		t1 := strings.IndexByte(line, '\t')
+		if t1 < 0 {
 			continue
 		}
-		at, err := parseDeleteLogTime(parts[0])
+		t2 := strings.IndexByte(line[t1+1:], '\t')
+		if t2 < 0 {
+			continue
+		}
+		rest := line[t1+1+t2+1:]
+		at, err := parseDeleteLogTime(line[:t1])
 		if err != nil {
 			continue
 		}
-		r := DeleteRecord{At: at, Path: parts[2]}
-		if len(parts) > 3 {
-			r.Reason = parts[3]
+		r := DeleteRecord{At: at}
+		if t3 := strings.IndexByte(rest, '\t'); t3 >= 0 {
+			r.Path = rest[:t3]
+			r.Reason = rest[t3+1:]
+		} else {
+			r.Path = rest
 		}
 		out = append(out, r)
 	}
@@ -230,14 +239,16 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	dirMtimes := map[string]int64{} // 已检查完的目录的 mtime（Unix 纳秒），保存状态时复用
 	dirRejected := map[string][]string{}
 
-	// 先遍历出所有含图片的目录（边遍历边上报找到了几个文件夹），再按遍历顺序逐个处理：
-	// 增量模式下各目录的 mtime 在后台并发计算（dirMtime 需 lstat 目录下每个文件，SMB 冷缓存时约 1ms/文件），
-	// 算好一个就判断一个，没变化的直接跳过，有变化的立刻检查——进度和日志随之实时推进。
+	// 单趟并发遍历所有含图片的目录（边遍历边上报进度），增量模式下在同一次遍历中
+	// 收集各非噪声文件 mtime 并自底向上聚合子树 mtime，避免对嵌套目录重复 ReadDir/lstat。
 	type found struct {
 		source string
+		isLeaf bool
 		dirImages
 	}
 	var dirs []found
+	subtreeMtimes := map[string]int64{}
+	scanned := map[string][]scannedDir{}
 	seen := 0
 	for _, source := range o.Sources {
 		if rep.stopped() {
@@ -246,7 +257,8 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 		if !exists(source) {
 			continue
 		}
-		walkStop(source, rep.stopped, func(root string, _ []string, files []string) {
+		scanned[source] = nil
+		srcMtimes := walkStopTree(source, o.Incremental, rep.stopped, func(root string, subDirs []string, files []string) {
 			seen++
 			rep.progress(StageFilter, seen, 0)
 			var images []string
@@ -256,9 +268,12 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 				}
 			}
 			if len(images) > 0 {
-				dirs = append(dirs, found{source, dirImages{root, images}})
+				dirs = append(dirs, found{source: source, isLeaf: len(subDirs) == 0, dirImages: dirImages{root, images}})
 			}
 		})
+		for k, v := range srcMtimes {
+			subtreeMtimes[k] = v
+		}
 	}
 	if rep.stopped() {
 		logf("\n⏹️ 已停止筛选")
@@ -266,29 +281,8 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	}
 	logf("🔎 找到 %d 个含图片的文件夹（共遍历 %d 个）", len(dirs), seen)
 
-	mtimes := make([]int64, len(dirs))
-	ready := make([]chan struct{}, len(dirs))
-	for i := range ready {
-		ready[i] = make(chan struct{})
-	}
-	var abandon atomic.Bool // 停止后后台不再计算剩下的 mtime
-	var bg sync.WaitGroup
-	if o.Incremental {
-		bg.Add(1)
-		go func() {
-			defer bg.Done()
-			parallelFor(len(dirs), metaWorkers, func(i int) {
-				if !abandon.Load() {
-					mtimes[i] = dirMtimeNano(dirs[i].root)
-				}
-				close(ready[i])
-			})
-		}()
-	}
-	defer func() {
-		abandon.Store(true)
-		bg.Wait()
-	}()
+	delLog := deleteLogWriter{path: o.DeleteLog}
+	defer delLog.close()
 
 	rep.progress(StageFilter, 0, len(dirs))
 	lastSource := ""
@@ -302,13 +296,14 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 			lastSource = d.source
 		}
 		rel := relPath(d.root, d.source)
+		dirMtime := subtreeMtimes[d.root]
 		if o.Incremental {
-			<-ready[i]
 			// 仅在有历史记录、当前 mtime 有效且未变，并且真删模式下没有遗留的待删不合格图时跳过。
 			// 否则模拟/自动运行记过 mtime 后，后续开启真删会把已知不合格图永久跳过。
-			if state.dirUnchanged(d.root, mtimes[i]) && !(o.Delete && len(state.Rejected[d.root]) > 0) {
+			if state.dirUnchanged(d.root, dirMtime) && !(o.Delete && len(state.Rejected[d.root]) > 0) {
 				res.Remaining = append(res.Remaining, state.Rejected[d.root]...)
 				res.Skipped++
+				scanned[d.source] = append(scanned[d.source], scannedDir{root: d.root, isLeaf: d.isLeaf, images: d.images})
 				logf("  ├─ %s: ⏭️ 已跳过（无变化）", rel)
 				rep.progress(StageFilter, i+1, len(dirs))
 				continue
@@ -318,15 +313,24 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 		logf("\n📂 处理文件夹: %s", rel)
 		dirDelete := 0
 		var kept []string                                                              // 不合格但没删掉的
+		var surviving []string                                                         // 供采样阶段复用（真删模式排除已删图）
 		ok, reasons := checkVerdicts(d.images, o.MinWidth, o.MinHeight, rep.stopped) // 并发读文件头，删除和日志仍按顺序串行
 		if rep.stopped() {
 			logf("\n⏹️ 已停止筛选，剩下的文件夹下次再检查")
 			break
 		}
+		if o.Delete {
+			surviving = make([]string, 0, len(d.images))
+		} else {
+			surviving = d.images
+		}
 		for k, file := range d.images {
 			totalImages++
 			name := filepath.Base(file)
 			if ok[k] {
+				if o.Delete {
+					surviving = append(surviving, file)
+				}
 				continue
 			}
 			dirDelete++
@@ -342,18 +346,22 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 				rep.onDelete(DeleteEvent{Kind: DeleteFailed, Folder: rel, Name: name, Reason: err.Error()})
 				logf("    [%s] ❌ 删除失败: %s - %v", rel, name, err)
 				kept = append(kept, file)
+				surviving = append(surviving, file)
 				continue
 			}
 			deleted++
-			LogDeletion(o.DeleteLog, file, o.MinWidth, o.MinHeight, reasons[k])
+			delLog.write(file, o.MinWidth, o.MinHeight, reasons[k])
 			rep.onDelete(DeleteEvent{Kind: DeleteRemoved, Folder: rel, Name: name, Reason: reasons[k]})
 			logf("    [%s] 🔥 已删除: %s  (%s)", rel, name, reasons[k])
 		}
 		logf("  └─ %s: 处理 %d 张，删除 %d 张", rel, len(d.images), dirDelete)
 		res.Remaining = append(res.Remaining, kept...)
+		if len(surviving) > 0 {
+			scanned[d.source] = append(scanned[d.source], scannedDir{root: d.root, isLeaf: d.isLeaf, images: surviving})
+		}
 		if o.Incremental {
-			if mtimes[i] > 0 {
-				dirMtimes[d.root] = mtimes[i]
+			if dirMtime > 0 {
+				dirMtimes[d.root] = dirMtime
 			}
 			dirRejected[d.root] = kept
 			stateDirty = true
@@ -361,6 +369,9 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 		rep.progress(StageFilter, i+1, len(dirs))
 	}
 	res.Dirs, res.Images, res.Rejected, res.Deleted = processedDirs, totalImages, deleteCount, deleted
+	if !rep.stopped() {
+		res.scanned = scanned
+	}
 
 	stateSaved := false
 	if o.Incremental && stateDirty {
