@@ -248,7 +248,7 @@ func TestScreenshots(t *testing.T) {
 		click(t, tt, "快捷键")
 		f.setShortcut("open", "Cmd+Shift+O")
 		shot("keys")
-		f.setShortcut("open", "O")
+		f.setShortcut("open", "E")
 
 		// 展开日志
 		click(t, tt, "概览")

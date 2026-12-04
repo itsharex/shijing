@@ -35,9 +35,9 @@ func TestUndoRemove(t *testing.T) {
 	f, tt, walls, srcs := previewFixture(t, "u-a.jpg", "u-b.jpg", "u-c.jpg")
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	tt.Key(0, ui.KeyJ) // 移出 b
+	tt.Key(0, ui.KeyA) // 移出 b
 	tt.Frame()
-	tt.Key(0, ui.KeyK) // 移出 c 并不再选
+	tt.Key(0, ui.KeyS) // 移出 c 并不再选
 	tt.Frame()
 	if len(f.walls.all) != 1 || !slices.Contains(f.cfg.Excluded, srcs["u-c.jpg"]) {
 		t.Fatalf("J、K 后应只剩一张: %q", f.walls.all)
@@ -183,8 +183,8 @@ func TestPreviewJumpClearedByShortcut(t *testing.T) {
 	if f.jumpBuf != "1" {
 		t.Fatalf("jumpBuf = %q, want 1", f.jumpBuf)
 	}
-	// 默认移出快捷键为 J
-	tt.Key(0, ui.KeyJ)
+	// 默认移出快捷键为 A
+	tt.Key(0, ui.KeyA)
 	tt.Frame()
 	if f.jumpBuf != "" {
 		t.Errorf("按其他快捷键后应清空 jumpBuf，实际 %q", f.jumpBuf)

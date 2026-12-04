@@ -19,7 +19,7 @@ func (a *app) previewKeys(c *ui.Context, wall string, hasSrc, canDelete bool, st
 	if a.jumpKeys(c) {
 		return
 	}
-	// 默认是空格 / ⇧空格翻页、J K L 整理（按轻重从左到右），手不用离开主键区。
+	// 默认是空格 / ⇧空格翻页、A S D 整理（左手单手操作，按轻重从左到右），W / F / E 分别显示壁纸、显示原图、打开。
 	// 移出、删除这类操作不吃按住不放的自动重复（once），免得一下子移出一串；
 	// 命中任意快捷键时放弃正在输入的跳转编号。
 	switch {
@@ -330,7 +330,7 @@ func (a *app) previewModal(c *ui.Context) {
 		// 图片框和图片同比例；弹层四周留 previewMargin（给顶部窗口拖拽条和红绿灯留出空间），窗口越大图越大，全屏时也铺得开。
 		// 下面的文字、按钮与外层内边距共约占 230，左右内边距共 80
 		boxW, boxH := fitBox(iw, ih, max(vw-2*previewMargin-80, 200), max(vh-2*previewMargin-230, 120))
-		ui.Column(c).Width(min(max(boxW+40, 760), vw-2*previewMargin)).Gap(14).Padding(20).AlignItems(ui.Center).
+		ui.Column(c).Width(min(max(boxW+40, 820), vw-2*previewMargin-40)).Gap(14).Padding(20).AlignItems(ui.Center).
 			HandleInput(func(ev ui.InputEvent) bool { return a.wheelStep(ev, step) }).Children(func() {
 			// 焦点放在图片上而不是第一个按钮上：按钮有焦点时空格 / 回车会按下它，翻页的空格就不灵了
 			box := ui.Box(c).Size(boxW, boxH).Radius(10).Clip().Label("预览图片").Focusable().FocusRing(false).AutoFocus()

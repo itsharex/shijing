@@ -46,8 +46,8 @@ func TestDefaultShortcutsDoNotClash(t *testing.T) {
 func TestCheckCombo(t *testing.T) {
 	f, _ := newFakeApp(t)
 	must := func(s string) keyCombo { k, _ := parseCombo(s); return k }
-	if why := f.checkCombo("next", must("O")); why == "" {
-		t.Error("O 已经分给了「用默认应用打开」，应拒绝")
+	if why := f.checkCombo("next", must("E")); why == "" {
+		t.Error("E 已经分给了「用默认应用打开」，应拒绝")
 	}
 	if why := f.checkCombo("next", must("Escape")); why == "" {
 		t.Error("Esc 是固定的，应拒绝")
@@ -62,8 +62,8 @@ func TestCheckCombo(t *testing.T) {
 		t.Errorf("N 没人用，应允许: %s", why)
 	}
 	f.setShortcut("open", "")
-	if why := f.checkCombo("next", must("O")); why != "" {
-		t.Errorf("「打开」清除后 O 应能用: %s", why)
+	if why := f.checkCombo("next", must("E")); why != "" {
+		t.Errorf("「打开」清除后 E 应能用: %s", why)
 	}
 }
 
@@ -81,9 +81,9 @@ func TestRecordShortcut(t *testing.T) {
 	if f.recording != "next" || menu["run"] != "" {
 		t.Fatalf("应开始录制，并撤掉菜单快捷键: recording=%q menu=%q", f.recording, menu)
 	}
-	tt.KeyDown(ui.KeyO) // 已被「打开」占用
+	tt.KeyDown(ui.KeyE) // 已被「打开」占用
 	tt.Frame()
-	tt.KeyUp(ui.KeyO)
+	tt.KeyUp(ui.KeyE)
 	tt.Frame()
 	if f.recording != "" || f.keyErr == "" || !tt.HasText(f.keyErr) || f.keyLabel("next") != "→" {
 		t.Fatalf("冲突时应拒绝并提示: err=%q next=%q", f.keyErr, f.keyLabel("next"))

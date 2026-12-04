@@ -467,38 +467,38 @@ func TestPreviewKeyboard(t *testing.T) {
 	if f.previewIdx != 3 {
 		t.Fatalf("← 应切到上一张并循环: idx=%d", f.previewIdx)
 	}
-	tt.Key(0, ui.KeyO)
+	tt.Key(0, ui.KeyE)
 	if opened != walls[3] {
-		t.Errorf("O 应打开当前这张: %q", opened)
+		t.Errorf("E 应打开当前这张: %q", opened)
 	}
-	tt.Key(0, ui.KeyD)
+	tt.Key(0, ui.KeyW)
 	if opened != "reveal:"+walls[3] {
-		t.Errorf("D 应在 Finder 里选中这张壁纸: %q", opened)
+		t.Errorf("W 应在 Finder 里选中这张壁纸: %q", opened)
 	}
 	tt.Key(0, ui.KeyF)
 	f.settle(t, tt, func() bool { return opened == "reveal:"+srcs["s-d.jpg"] })
 	if opened != "reveal:"+srcs["s-d.jpg"] {
 		t.Errorf("F 应在 Finder 里选中原图: %q", opened)
 	}
-	tt.Key(0, ui.KeyJ)
+	tt.Key(0, ui.KeyA)
 	tt.Frame()
 	if _, err := os.Stat(walls[3]); !os.IsNotExist(err) || len(f.walls.all) != 3 || !f.preview {
-		t.Fatalf("J 应移出当前这张、预览留着看下一张: all=%q", f.walls.all)
+		t.Fatalf("A 应移出当前这张、预览留着看下一张: all=%q", f.walls.all)
 	}
 	if _, err := os.Stat(srcs["s-d.jpg"]); err != nil {
-		t.Error("J 不应动原图")
+		t.Error("A 不应动原图")
 	}
 	cur := f.walls.all[f.previewIdx]
-	tt.Key(0, ui.KeyK)
+	tt.Key(0, ui.KeyS)
 	tt.Frame()
 	if len(f.walls.all) != 2 || !slices.Contains(f.cfg.Excluded, srcs[filepath.Base(cur)]) {
-		t.Fatalf("K 应移出并加进不再选: excluded=%q", f.cfg.Excluded)
+		t.Fatalf("S 应移出并加进不再选: excluded=%q", f.cfg.Excluded)
 	}
 	cur = f.walls.all[f.previewIdx]
-	tt.Key(0, ui.KeyL)
+	tt.Key(0, ui.KeyD)
 	tt.Frame()
 	if !f.confirmDelSrc {
-		t.Fatal("L 应先弹删除确认")
+		t.Fatal("D 应先弹删除确认")
 	}
 	tt.Key(0, ui.KeyRight) // 确认框开着时预览不应翻页
 	tt.Frame()
@@ -510,7 +510,7 @@ func TestPreviewKeyboard(t *testing.T) {
 	if _, err := os.Stat(srcs[filepath.Base(cur)]); !os.IsNotExist(err) {
 		t.Error("回车确认后应删除原图")
 	}
-	if !tt.HasText("L") && len(f.walls.all) > 0 {
+	if !tt.HasText("D") && len(f.walls.all) > 0 {
 		t.Errorf("按钮上应标出快捷键: %q", tt.Texts())
 	}
 }
@@ -1006,7 +1006,7 @@ func TestPreviewSampleOnlyCannotDelete(t *testing.T) {
 		t.Fatalf("仅采样目录右键菜单应保留移出与不再选: %q", menu)
 	}
 
-	// 打开大图预览：不应有删除原图按钮，按 L 不弹确认框
+	// 打开大图预览：不应有删除原图按钮，按 D 不弹确认框
 	f.openPreviewOf(wall1)
 	tt.Frame()
 	if tt.HasText(actDelete) {
@@ -1019,10 +1019,10 @@ func TestPreviewSampleOnlyCannotDelete(t *testing.T) {
 		t.Fatalf("仅采样目录预览应显示不可删除说明: %q", tt.Texts())
 	}
 
-	tt.Key(0, ui.KeyL)
+	tt.Key(0, ui.KeyD)
 	tt.Frame()
 	if f.confirmDelSrc {
-		t.Fatal("仅采样目录图片按 L 不应弹出删除确认")
+		t.Fatal("仅采样目录图片按 D 不应弹出删除确认")
 	}
 	f.askDeleteOriginal(wall1)
 	if f.confirmDelSrc {
@@ -1036,26 +1036,26 @@ func TestPreviewSampleOnlyCannotDelete(t *testing.T) {
 		t.Fatalf("仅采样目录原图不应被删除: %v", err)
 	}
 
-	// 按 K 移出并不再选：原图保留、进入不再选名单
-	tt.Key(0, ui.KeyK)
+	// 按 S 移出并不再选：原图保留、进入不再选名单
+	tt.Key(0, ui.KeyS)
 	tt.Frame()
 	if _, err := os.Stat(wall1); !os.IsNotExist(err) {
-		t.Fatalf("K 应移出壁纸文件夹中的副本: %v", err)
+		t.Fatalf("S 应移出壁纸文件夹中的副本: %v", err)
 	}
 	if _, err := os.Stat(src1); err != nil {
-		t.Fatalf("K 不应删除原图: %v", err)
+		t.Fatalf("S 不应删除原图: %v", err)
 	}
 	if !slices.Contains(f.cfg.Excluded, src1) {
-		t.Fatalf("K 应将原图加入不再选: %q", f.cfg.Excluded)
+		t.Fatalf("S 应将原图加入不再选: %q", f.cfg.Excluded)
 	}
 
-	// 按 J 移出第二张：原图保留
-	tt.Key(0, ui.KeyJ)
+	// 按 A 移出第二张：原图保留
+	tt.Key(0, ui.KeyA)
 	tt.Frame()
 	if _, err := os.Stat(wall2); !os.IsNotExist(err) {
-		t.Fatalf("J 应移出壁纸文件夹中的副本: %v", err)
+		t.Fatalf("A 应移出壁纸文件夹中的副本: %v", err)
 	}
 	if _, err := os.Stat(src2); err != nil {
-		t.Fatalf("J 不应删除原图: %v", err)
+		t.Fatalf("A 不应删除原图: %v", err)
 	}
 }

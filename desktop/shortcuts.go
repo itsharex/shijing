@@ -21,11 +21,11 @@ var keyActions = []keyAction{
 	{"open_dest", "打开壁纸文件夹", "", true, "Cmd+O"},
 	{"prev", "上一张", "⇧空格也是上一张（固定）。", false, "Left"},
 	{"next", "下一张", "空格也是下一张（固定）。", false, "Right"},
-	{"remove", actRemove, "原图保留。", false, "J"},
-	{"exclude", actExclude, "原图保留，以后采样跳过它。", false, "K"},
-	{"delete", "删除图库里的原图", "会先弹确认，回车确认、Esc 取消。", false, "L"},
-	{"open", "用默认应用打开", "", false, "O"},
-	{"reveal_wall", "在 Finder 中显示这张壁纸", "在壁纸文件夹里选中它。", false, "D"},
+	{"remove", actRemove, "原图保留。", false, "A"},
+	{"exclude", actExclude, "原图保留，以后采样跳过它。", false, "S"},
+	{"delete", "删除图库里的原图", "会先弹确认，回车确认、Esc 取消。", false, "D"},
+	{"open", "用默认应用打开", "", false, "E"},
+	{"reveal_wall", "在 Finder 中显示这张壁纸", "在壁纸文件夹里选中它。", false, "W"},
 	{"reveal", "在 Finder 中显示原图", "在图库里选中原图。", false, "F"},
 }
 
