@@ -13,7 +13,7 @@ func (a *app) remoteGroup(c *ui.Context) {
 	t := c.Theme()
 	rows := []func(){
 		func() {
-			help := "打开后，同一局域网里配对过的 iPhone 可以看进度、换一批壁纸、停止运行。关闭时不监听任何端口。"
+			help := "开启后，同一局域网内已配对的 iPhone 与 iPad 可查看进度、更换壁纸或停止运行。"
 			note := ""
 			if a.cfg.RemoteEnabled {
 				switch port, errText := a.remote.status(); {
@@ -22,7 +22,7 @@ func (a *app) remoteGroup(c *ui.Context) {
 				case port > 0:
 					note = fmt.Sprintf("正在监听端口 %d", port)
 					if ips := cachedLocalIPs(); len(ips) > 0 {
-						help += fmt.Sprintf("iPhone 上打开拾景 App 会自动找到这台 Mac；找不到时可以手动填 %s:%d。", ips[0], port)
+						help += fmt.Sprintf("\n在移动端打开拾景会自动发现这台 Mac；未自动发现时可手动输入 %s:%d。", ips[0], port)
 					}
 				}
 			}
@@ -65,7 +65,7 @@ func (a *app) remoteGroup(c *ui.Context) {
 		})
 	}
 	group(c, "手机遥控",
-		"配对过的 iPhone 在同一个局域网里可以看进度、换一批壁纸、停止运行。手机上换一批时会先问要不要删除不合格原图。",
+		"同一局域网内已配对的手机和平板可远程控制拾景。\n从移动端更换壁纸前会先确认是否删除不合格原图。",
 		rows...)
 }
 

@@ -33,7 +33,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			},
 			func() {
-				settingRow(c, "存放方式", "复制占磁盘空间，图库未连接时仍可正常使用；软链接省空间，但图库未连接时这些壁纸无法显示。", func(ui.Element) {
+				settingRow(c, "存放方式", "复制：占用磁盘空间，图库未连接时仍可正常使用。\n软链接：节省空间，但图库未连接时这些壁纸无法显示。", func(ui.Element) {
 					ui.Segmented(c, &a.modeIdx, "复制", "软链接")
 				})
 			})
@@ -60,7 +60,7 @@ func (a *app) settingsPage(c *ui.Context) {
 						float64(g.Copy.Rotated)/float64(g.Copy.Candidates)*100)
 				}
 				settingRowNote(c, "优先选未更换过的",
-					"优先选择本轮未更换过的图片；整个图库都更换过一遍后再开始新一轮，减少和前几次重复。", note, func(l ui.Element) {
+					"优先选择本轮尚未更换过的图片，减少与近期壁纸重复。\n整个图库轮换一遍后自动开始新一轮。", note, func(l ui.Element) {
 						ui.Switch(c, &a.cfg.PreferUnseen).LabelledBy(l)
 					})
 			})
@@ -94,7 +94,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			})
 		}
-		group(c, "画质要求", "只有横屏（宽高比大于 1.1）且不低于这个分辨率的图片才会被选中。", resRows...)
+		group(c, "画质要求", "仅选择横屏（宽高比大于 1.1）且分辨率不低于设定值的图片。", resRows...)
 		a.archiveGroup(c)
 	}, func() {
 
@@ -104,7 +104,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				if a.cfg.DeleteDuringFilter {
 					note, noteColor = "不合格的原图会被删除，不可撤销", t.Warning
 				}
-				settingRowNoteColor(c, "删除不合格原图", "关闭时只模拟运行：日志里列出哪些图片不合格，不删除文件。", note, noteColor, func(l ui.Element) {
+				settingRowNoteColor(c, "删除不合格原图", "关闭时仅检查并记录不合格图片，不删除原文件。", note, noteColor, func(l ui.Element) {
 					if a.cfg.DeleteDuringFilter {
 						ui.Icon(c, iconAlert).FontSize(14).TextColor(t.Warning)
 					}
@@ -117,7 +117,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			})
 
-		group(c, "自动换壁纸", "应用运行期间（关闭窗口后仍在后台运行）按此间隔自动更换一批。自动运行只模拟筛选、不删除原图；删除只在手动点击「换一批壁纸」时执行。",
+		group(c, "自动换壁纸", "应用运行期间（关闭窗口后仍在后台运行），按设定间隔自动更换一批壁纸。\n自动运行不删除原图，仅在手动点击「换一批壁纸」时执行删除。",
 			func() {
 				note := ""
 				if next := a.nextAutoRun(); !next.IsZero() {
@@ -134,7 +134,7 @@ func (a *app) settingsPage(c *ui.Context) {
 
 		group(c, "系统", "",
 			func() {
-				settingRow(c, "刷新系统壁纸", "更换一批后重启 macOS 的壁纸服务。系统设置使用该文件夹随机切换壁纸时，不刷新会继续轮换已删除的旧图。", func(l ui.Element) {
+				settingRow(c, "刷新系统壁纸", "更换壁纸后重启 macOS 壁纸服务，避免系统继续轮换已移除的旧图。", func(l ui.Element) {
 					ui.Switch(c, &a.cfg.RefreshWallpaper).LabelledBy(l)
 				})
 			})
@@ -157,7 +157,7 @@ func (a *app) settingsPage(c *ui.Context) {
 func (a *app) archiveGroup(c *ui.Context) {
 	rows := []func(){
 		func() {
-			settingRow(c, "启用归档", "把每次选中的图片在图库旁边额外留一份链接，历史可以长期保留，硬链接不额外占空间。优先硬链接，不支持时降级为软链接；每次运行前清空上一批。", func(l ui.Element) {
+			settingRow(c, "启用归档", "将每次选中的图片在图库旁另存一份链接，方便集中查看。\n优先创建不占用空间的硬链接，不支持时改用软链接；每次更换壁纸前会清空上一批归档。", func(l ui.Element) {
 				ui.Switch(c, &a.cfg.ArchiveEnabled).LabelledBy(l)
 			})
 		},
@@ -165,22 +165,23 @@ func (a *app) archiveGroup(c *ui.Context) {
 	if a.cfg.ArchiveEnabled {
 		rows = append(rows,
 			func() {
-				settingRow(c, "归档文件夹名", "建在每个归档位置下的子文件夹。", func(ui.Element) {
+				settingRow(c, "归档文件夹名", "归档子文件夹的名称，将创建在下方指定的归档位置中。", func(ui.Element) {
 					ui.TextInput(c, &a.cfg.ArchiveSubdirName).Width(220).Label("归档文件夹名")
 				})
 			},
 			func() {
-				wideRow(c, "归档位置", "可选。留空时放在每个图库目录的上级路径下；填了下面的 NFS 路径则默认放在那里。", func() {
-					a.pathInput(c, &a.cfg.ArchiveDirOverride, "归档位置", "选择归档位置（留空则自动使用各源目录的上级路径）")
+				wideRow(c, "归档位置", "选填。留空时默认创建在各图库目录的上一级目录。\n若已填写下方的 NFS 路径，将默认创建在该路径下。", func() {
+					a.pathInput(c, &a.cfg.ArchiveDirOverride, "归档位置", "选择归档位置（留空时默认使用各图库目录的上一级）")
 				})
 			},
 			func() {
-				wideRow(c, "跨挂载点硬链接", "可选，两项都留空则不换算。硬链接要求图片和链接在同一个挂载点：图库通过 SMB 挂载时无法创建硬链接；"+
-					"若同一份数据也有 NFS 挂载点，填写这两项即可在 NFS 下创建硬链接，Windows 也能读取。采样和复制始终使用图库里配置的路径。", func() {
+				wideRow(c, "SMB / NFS 路径映射", "选填，留空时直接使用图库原路径。\n"+
+					"SMB 挂载不支持创建硬链接。若同一共享目录也通过 NFS 挂载，填写两边对应的根目录，归档即可在 NFS 下创建硬链接（不占空间，Windows 也可读取）。\n"+
+					"采样与复制仍使用图库原路径。", func() {
 					ui.Column(c).Gap(10).Children(func() {
 						mountFlow(c, a.cfg.ArchiveSMBRoot, a.cfg.ArchiveNFSRoot)
-						a.pathInput(c, &a.cfg.ArchiveSMBRoot, "SMB 根路径", "选择图库所在的 SMB 挂载根路径")
-						a.pathInput(c, &a.cfg.ArchiveNFSRoot, "NFS 根路径", "选择同一份数据的 NFS 挂载根路径")
+						a.pathInput(c, &a.cfg.ArchiveSMBRoot, "SMB 根路径", "选择 SMB 挂载根目录")
+						a.pathInput(c, &a.cfg.ArchiveNFSRoot, "NFS 根路径", "选择对应的 NFS 挂载根目录")
 					})
 				})
 			})
@@ -204,6 +205,6 @@ func mountFlow(c *ui.Context, smb, nfs string) {
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		node("SMB · 采样和复制", smb, t.TextMuted)
 		ui.Icon(c, iconArrowRight).FontSize(16).TextColor(t.TextMuted)
-		node("NFS · 建归档硬链接", nfs, t.Accent)
+		node("NFS（用于创建归档硬链接）", nfs, t.Accent)
 	})
 }

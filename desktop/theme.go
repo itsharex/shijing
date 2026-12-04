@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -151,8 +153,10 @@ func helpDot(c *ui.Context, title, desc string) ui.Element {
 		*open = !*open
 	}
 	ui.Popover(c, d, open, func() {
-		ui.Column(c).Padding(10, 12).Children(func() {
-			ui.Text(c, desc).FontSize(12.5).Wrap().MaxWidth(260)
+		ui.Column(c).Padding(10, 12).Gap(6).Children(func() {
+			for _, para := range strings.Split(desc, "\n") {
+				ui.Text(c, para).FontSize(12.5).Wrap().MaxWidth(280)
+			}
 		})
 	})
 	return d

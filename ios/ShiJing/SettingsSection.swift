@@ -205,7 +205,7 @@ struct SettingsPage: View {
                 Text(hold.message).font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
-            HelpHeader("离线模式", "打开后拾景和小组件停止连接电脑，只显示手机上缓存的状态和图片，不发网络请求。这期间的「移出」「不再选」「删除原图」会记下来，退出离线模式、连接电脑后处理。「使用蜂窝网络时离线」：手机只有蜂窝网络时自动进入离线模式，连接 Wi‑Fi 后自动连接电脑。")
+            HelpHeader("离线模式", "开启后停止连接电脑，仅浏览本地缓存。\n离线期间的整理操作会暂存，恢复连接后再处理。\n开启「使用蜂窝网络时离线」后，仅在使用移动数据时自动离线，连接 Wi‑Fi 后自动恢复。")
         }
     }
 
@@ -249,7 +249,7 @@ struct SettingsPage: View {
         if session.offline {
             Section {
                 NoticeRow(icon: "wifi.slash", title: "现在无法连接电脑，设置仅可查看",
-                          detail: "改设置、更换壁纸都需要连接电脑。离线时记录的「移出」「不再选」连接后自动处理；「删除原图」连接后还需要再确认一次。")
+                          detail: "修改设置与更换壁纸需连接电脑。\n离线记录的「移出」「不再选」将在重连后自动执行，「删除原图」需再次确认。")
             }
         }
     }
@@ -269,7 +269,7 @@ struct SettingsPage: View {
                 .disabled(disabled)
             }
         } header: {
-            HelpHeader("输出", "复制：每张图在壁纸文件夹里存一份，占空间；图库未连接时仍可查看。\n软链接：只存指向原图的链接，省空间；图库未连接时这些图片无法显示。")
+            HelpHeader("输出", "复制：每张图在壁纸文件夹保存副本，占用空间；图库未连接时仍可查看。\n软链接：仅保存指向原图的链接，节省空间；图库未连接时无法显示。")
         }
     }
 
@@ -300,7 +300,7 @@ struct SettingsPage: View {
                 toggle("增量筛选", incremental, key: "incremental", disabled: disabled)
             }
         } header: {
-            HelpHeader("筛选", "打开后，更换壁纸时会删除图库中竖屏、接近正方形、分辨率不够的原图，且不可撤销。从手机更换时会先确认，也可以选择本次仅模拟。\n增量筛选会跳过上次检查后没有变化的文件夹。")
+            HelpHeader("筛选", "开启后，更换壁纸时会删除竖屏、接近正方形或分辨率不足的原图，且不可撤销（移动端触发前会先确认）。\n增量筛选将跳过上次检查后未变动的文件夹。")
         }
     }
 
@@ -444,7 +444,7 @@ struct SettingsPage: View {
                         .disabled(session.offline)
                 }
             } header: {
-                HelpHeader("待删除（\(items.count)）", "图库未连接时，需要删除的原图会先排在电脑上，图库连接后自动删除。取消后这张原图保留；壁纸文件夹中的那一份已在手机上移出。")
+                HelpHeader("待删除（\(items.count)）", "图库未连接时请求删除的原图将在电脑端排队，图库重连后自动删除。\n取消后图库原图保留，本地壁纸文件夹中的副本保持移出状态。")
             }
             .confirmationDialog("取消全部 \(items.count) 项排队删除？", isPresented: $confirmCancelAllPending, titleVisibility: .visible) {
                 Button("全部取消", role: .destructive) { Task { await session.cancelAllPending() } }
@@ -475,7 +475,7 @@ struct SettingsPage: View {
                 }
             }
         } header: {
-            HelpHeader("待处理操作", "离线时记录的整理：「移出」「不再选」连接电脑后自动处理；「删除原图」不可撤销，连接后还要逐张（或全部）确认才会删除。")
+            HelpHeader("待处理操作", "离线记录的「移出」与「不再选」将在重连后自动执行。\n「删除原图」不可撤销，重连后需确认才会删除。")
         }
     }
 

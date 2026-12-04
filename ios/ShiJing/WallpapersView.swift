@@ -374,7 +374,7 @@ struct AllWallpapersView: View {
         } else if done == items.count {
             session.showNotice(exclude ? "已移出并不再选 \(done) 张" : "已移出 \(done) 张")
         } else if done > 0 {
-            session.showNotice("移出了 \(done) 张，后面的没能做完")
+            session.showNotice("已移出 \(done) 张，其余操作未完成")
         }
         endSelection()
     }

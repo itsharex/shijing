@@ -98,7 +98,7 @@ struct StopWallpaperIntent: AppIntent {
 
 struct WallpaperStatusIntent: AppIntent {
     static let title: LocalizedStringResource = "壁纸状态"
-    static let description = IntentDescription("看看 Mac 上的拾景现在在做什么、上次换得怎么样。")
+    static let description = IntentDescription("查看 Mac 上拾景的当前状态与上次更换结果。")
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
         let text: String = try await withRecoveredClient { mac, client in

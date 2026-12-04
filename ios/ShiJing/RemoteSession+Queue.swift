@@ -189,7 +189,7 @@ extension RemoteSession {
         }
         // 删除原图不自动补：提醒去「待处理操作」里确认
         if !queuedDeletes.isEmpty {
-            msg += (msg.isEmpty ? "" : "；") + "有 \(queuedDeletes.count) 张原图等你确认删除"
+            msg += (msg.isEmpty ? "" : "；") + "有 \(queuedDeletes.count) 张原图待确认删除"
         }
         if !msg.isEmpty { showNotice(msg) }
     }
@@ -219,7 +219,7 @@ extension RemoteSession {
         guard queued.contains(where: { $0.id == a.id }) else { return .cancelled } // 拉列表期间被取消
         guard walls.contains(where: { $0.name == a.name }) else {
             removeQueued(a.id)
-            actionError = "「\(a.name)」已经不在这一批壁纸里，原图没有删除。需要的话在电脑上删。"
+            actionError = "「\(a.name)」已不在当前批次中，原图未删除，如需删除请在电脑端操作。"
             return .expired
         }
         let before = state?.pending ?? 0

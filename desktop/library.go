@@ -15,10 +15,10 @@ func (a *app) libraryPage(c *ui.Context) {
 	})
 	a.columns(c, 26, func() {
 		a.dirSection(c, "filter", "筛选 + 采样", iconScissors,
-			"先删除竖屏、正方形、分辨率不足的图片，再参与采样。会直接删除原图，删除会记进「删除记录」。", &a.filter)
+			"先检查并删除竖屏、正方形或分辨率不足的原图（记入「删除记录」）。\n其余合格图片参与采样。", &a.filter)
 	}, func() {
 		a.dirSection(c, "sample", "仅采样", iconHeart,
-			"不删除任何文件，采样时跳过不合格的图片。适合收藏夹这类不想动的目录。", &a.sample)
+			"仅参与采样，不删除任何文件，自动跳过不合格的图片。\n适合需要保留原文件的目录。", &a.sample)
 		a.excludedSection(c)
 	}).Disabled(a.running)
 }
@@ -120,7 +120,7 @@ func (a *app) dirSection(c *ui.Context, key, title string, icon *ui.SVG, desc st
 							parts += fmt.Sprintf(" · 删过 %d 张", n)
 						}
 						ui.Text(c, parts).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0).
-							Tooltip("上次成功运行时扫描到的、符合画质要求的图片；删过的张数来自删除记录")
+							Tooltip("上次运行统计到的合格图片数；已删除张数来自删除记录")
 					}
 					switch a.mountStateOf(d) {
 					case mountOK:

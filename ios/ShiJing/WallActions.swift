@@ -9,7 +9,7 @@ enum WallAction {
     static let exclude = "移出并不再选它"
     static let delete = "删除图库里的原图…"
     static let save = "存到相册"
-    static let saveHint = "存的是图库里的原图，不是手机上的预览图。离线时用手机上存过的那份。"
+    static let saveHint = "将图库原图保存到相册；离线时使用本地已缓存的原图。"
     static let removeHint = "只删除壁纸文件夹里的这一份，图库里的原图保留。"
     static let excludeHint = "以后采样不会再选这张原图，可以在电脑上的「图库」页恢复。"
 }

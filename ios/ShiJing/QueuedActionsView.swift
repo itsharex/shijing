@@ -33,7 +33,7 @@ struct QueuedActionsView: View {
                         Text("待确认删除原图（\(deletes.count)）")
                     } footer: {
                         Text(live
-                             ? "不可撤销：会从图库中删除原文件，也会记进电脑上的删除记录。已经不在这一批壁纸里的会跳过。"
+                             ? "删除不可撤销，并记入电脑的删除记录；已不在当前批次中的壁纸将自动跳过。"
                              : "连接电脑后才能确认删除。缩略图是离线时缓存的图片。")
                     }
                 }
@@ -45,13 +45,13 @@ struct QueuedActionsView: View {
                     } header: {
                         Text("连接电脑后自动处理（\(others.count)）")
                     } footer: {
-                        Text(live ? "正在逐项处理；处理不了的会留在这里。" : "连接电脑后自动处理。")
+                        Text(live ? "正在依次处理，暂时无法处理的条目将保留在列表中。" : "连接电脑后自动处理。")
                     }
                 }
                 Section {
                     Button("全部取消", role: .destructive) { session.cancelAllQueued() }
                 } footer: {
-                    Text("取消会把对应的图片放回列表原来的位置。「删除原图」取消后，图库中的原图仍保留。")
+                    Text("取消后图片将恢复至列表原位；取消「删除原图」将保留图库原文件。")
                 }
             }
         }
@@ -173,7 +173,7 @@ private struct QueuedPreviewSheet: View {
             } else if failed {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)
-                    Text("这张没有缓存的图")
+                    Text("该图片尚未缓存")
                 }
                 .foregroundStyle(.white.opacity(0.7))
             } else {

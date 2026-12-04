@@ -71,7 +71,7 @@ struct PairView: View {
                             .disabled(requested)
                     }
                 } header: {
-                    HelpHeader("这台设备", "系统不向 App 提供设备名称，默认只有「iPhone」。可以改成自己的名字，会记住。这个名字显示在电脑的「设置 › 手机遥控」里，也可以在电脑上重命名。")
+                    HelpHeader("这台设备", "该名称将显示在电脑的「设置 › 手机遥控」中，用于区分不同设备。\n修改后会自动记住，之后也可在电脑端重命名。")
                 }
                 if requested {
                     Section {

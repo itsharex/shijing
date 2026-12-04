@@ -18,7 +18,7 @@ func withKey(text, key string) string {
 func (a *app) keysPage(c *ui.Context) {
 	a.recordKey(c)
 	changed := len(a.cfg.Shortcuts) > 0
-	pageHeader(c, "快捷键", "点右边的按键，按下新的组合键即可修改。", func() {
+	pageHeader(c, "快捷键", "点击右侧按钮后，按下新的组合键即可修改。", func() {
 		iconButton(c, iconRotateCcw, "全部恢复默认", false).Disabled(!changed).OnClick(func() {
 			a.cfg.Shortcuts = nil
 			a.recording, a.keyErr = "", ""
@@ -36,13 +36,13 @@ func (a *app) keysPage(c *ui.Context) {
 		}
 	}
 	menuGroup := func() {
-		group(c, "全局（菜单栏）", "窗口在前台时任何页面都能用，要带 ⌘ 或 ⌃。", menuRows...)
+		group(c, "全局（菜单栏）", "窗口处于前台时全局可用，需包含 ⌘ 或 ⌃。", menuRows...)
 	}
 	previewGroup := func() {
 		group(c, "大图预览", "在预览里浏览、整理壁纸时用，可以全程只用键盘。", previewRows...)
 	}
 	fixedGroup := func() {
-		group(c, "固定", "这些不能改，也不能分给别的操作。", func() {
+		group(c, "固定", "以下为系统固定快捷键，不可修改或复用。", func() {
 			ui.Column(c).Gap(8).Padding(13, 16).Children(func() {
 				for _, f := range [][2]string{
 					{"⌘1 – ⌘5", "切换页面"}, {"⌘,", "设置"}, {"⌘W", "关闭窗口（后台继续运行）"}, {"⌘Q", "退出"},

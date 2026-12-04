@@ -44,7 +44,7 @@ func (a *app) resultDetail() string {
 		parts = append(parts, fmt.Sprintf("和上一轮相比：新更换 %d 张，重复 %d 张（重合率 %s）",
 			c.Selected-c.Repeated, c.Repeated, overlapPercent(c)))
 		if c.PrevByName {
-			parts = append(parts, "（没有上一轮的记录，按壁纸文件夹里原有的文件名比较，结果是近似的）")
+			parts = append(parts, "（缺少上一轮记录，按文件名近似对比）")
 		}
 	}
 	if len(a.cfg.FilterAndSampleDirs) > 0 {

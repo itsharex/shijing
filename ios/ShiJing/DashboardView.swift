@@ -403,7 +403,7 @@ struct DashboardView: View {
     private func runNote(_ s: RemoteState) -> String? {
         if session.offline { return "连接电脑后才能换一批。" }
         if let b = s.blocked { return b }
-        if s.unmounted > 0 { return "上次检查时有 \(s.unmounted) 个图库目录访问不了，换一批前会重新检查。" }
+        if s.unmounted > 0 { return "上次检查有 \(s.unmounted) 个图库目录未连接，更换壁纸前将重新检查。" }
         if s.willDelete { return "此操作会删除图库中的不合格原图，执行时可以选择仅模拟。" }
         return nil
     }
@@ -568,8 +568,8 @@ struct DashboardView: View {
                     } label: {
                         NoticeRow(icon: "clock", title: "电脑上排队 \(desk) 张",
                                   detail: session.offline
-                                      ? "这些是图库未连接时记录的，图库连接后电脑会自动删除。点开查看具体是哪几张。"
-                                      : "这些是图库未连接时记录的，图库连接后电脑会自动删除。点开可逐条或全部取消。")
+                                      ? "图库未连接时排队的待删原图，重连后由电脑自动删除，点击查看明细。"
+                                      : "图库未连接时排队的待删原图，重连后由电脑自动删除，点击可逐条或全部取消。")
                     }
                 }
                 if mine > 0 {
@@ -578,8 +578,8 @@ struct DashboardView: View {
                         QueuedActionsView(session: session)
                     } label: {
                         NoticeRow(icon: "trash", title: "这台手机有 \(mine) 张待确认",
-                                  detail: live ? "每张都有缩略图，逐张或全部确认后才会删除；取消会把对应的图片放回列表。"
-                                               : "连接电脑后才能确认删除；现在可以打开查看具体是哪几张。",
+                                  detail: live ? "点击核对并确认删除，取消后图片将恢复至列表。"
+                                               : "连接电脑后才能确认删除，当前可点击查看明细。",
                                   color: .red)
                     }
                 }

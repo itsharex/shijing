@@ -27,7 +27,7 @@ struct StatusWidget: Widget {
                 .containerBackground(for: .widget) { WidgetBackdrop(entry: entry) }
         }
         .configurationDisplayName("拾景")
-        .description("看 Mac 上换壁纸的状态，一键换一批；背景轮流显示当前壁纸。长按可以改换图间隔。")
+        .description("查看壁纸状态并一键更换，背景轮播当前壁纸，长按可调整轮播间隔。")
         .supportedFamilies(WidgetFamilies.status)
         .contentMarginsDisabled()
     }
@@ -42,7 +42,7 @@ struct PhotoWidget: Widget {
                 .containerBackground(for: .widget) { WidgetBackdrop(entry: entry, dim: false) }
         }
         .configurationDisplayName("拾景壁纸")
-        .description("轮流展示 Mac 壁纸文件夹里的图。长按可以改换图间隔；点一下看大图。")
+        .description("轮播 Mac 当前的壁纸。长按可调整间隔，轻点查看大图。")
         .supportedFamilies(WidgetFamilies.photo)
         .contentMarginsDisabled()
     }
@@ -84,7 +84,7 @@ struct StatusWidgetConfig: WidgetConfigurationIntent {
 
 struct PhotoWidgetConfig: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "拾景壁纸"
-    static let description = IntentDescription("每隔多久换一张壁纸，要不要显示文件名。")
+    static let description = IntentDescription("设置壁纸轮播间隔与文件名显示。")
 
     @Parameter(title: "换图间隔", default: .m15)
     var interval: RotateInterval

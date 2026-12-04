@@ -231,8 +231,8 @@ func (a *app) pendingModal(c *ui.Context) {
 				ui.Spacer(c)
 				ui.Button(c, "全部取消").OnClick(a.cancelAllPending)
 			})
-			muted(c, "这些是在图库未连接时点击「删除原图」的原图。图库连接后会自动校验并删除，删除会记进删除记录；"+
-				"排队期间被修改过的原图不会删除，只记日志。取消只撤销删除原图，壁纸文件夹中的那份已经移出，可以用 ⌘Z 恢复。")
+			muted(c, "图库未连接时请求删除的原图会在此排队，图库重连后自动删除并记入删除记录；排队期间被修改过的文件将跳过不删。")
+			muted(c, "取消后图库原图保留；如需恢复本地壁纸文件夹中的副本，可按 ⌘Z 撤销。")
 			ui.Column(c).MaxHeight(320).Gap(2).Children(func() {
 				list := a.pending
 				if len(list) > 8 {

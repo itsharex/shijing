@@ -155,7 +155,7 @@ struct RecordsCacheNote: View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             Label {
                 Text(session.offline
-                     ? "离线 · \(DashboardView.ago(at, now: ctx.date))同步，下面是手机上存的副本"
+                     ? "离线 · 上次同步于 \(DashboardView.ago(at, now: ctx.date))"
                      : "无法连接电脑 · 显示的是 \(DashboardView.ago(at, now: ctx.date))同步的副本")
             } icon: {
                 Image(systemName: "wifi.slash").foregroundStyle(.orange)
@@ -258,7 +258,7 @@ struct LogView: View {
 
     private func load() async {
         let r = await loadRecord(session, .log,
-                                 offlineNote: "现在无法连接电脑，手机上尚未存过日志。连接电脑后会自动存一份，之后离线也能查看。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
             try await $0.log()
         }
         lines = r.value
@@ -460,7 +460,7 @@ struct DeletionsView: View {
 
     private func load() async {
         let r = await loadRecord(session, .deletions,
-                                 offlineNote: "现在无法连接电脑，手机上尚未存过删除记录。连接电脑后会自动存一份，之后离线也能查看。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
             try await session.fetchDeletions($0)
         }
         list = r.value
@@ -528,7 +528,7 @@ struct ExcludedView: View {
                         } footer: {
                             Text(session.offline
                                  ? "离线时只能查看，连接电脑后再恢复。"
-                                 : "恢复以后，换一批时这些原图又可能被选上。可以点右侧「恢复」或左滑单独恢复。")
+                                 : "恢复后，这些原图将在后续更换壁纸时重新参与采样。\n可点击右侧「恢复」或左滑单独恢复。")
                         }
                         // 「全部恢复」放在列表末尾：原来在导航栏右下角，三栏并排后 tab 页的 toolbar
                         // 会叠到别的栏上，放在这里也更容易看见
@@ -559,7 +559,7 @@ struct ExcludedView: View {
 
     private func load() async {
         let r = await loadRecord(session, .excluded,
-                                 offlineNote: "现在无法连接电脑，手机上尚未存过「不再选」名单。连接电脑后会自动存一份，之后离线也能查看。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
             try await $0.excluded()
         }
         items = r.value

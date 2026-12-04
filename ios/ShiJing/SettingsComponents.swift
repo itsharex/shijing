@@ -63,12 +63,16 @@ extension View {
     /// 不指定 arrowEdge，让系统自己找放得下的方向：长说明从屏幕下方的行打开时往上展开。
     func helpPopover(isPresented: Binding<Bool>, text: String) -> some View {
         popover(isPresented: isPresented) {
-            Text(text)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .frame(width: 280, alignment: .leading)
-                .presentationCompactAdaptation(.popover)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                }
+            }
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .frame(width: 280, alignment: .leading)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }
@@ -120,7 +124,7 @@ struct LibraryDirsView: View {
                         }
                         .disabled(session.offline)
                     } header: {
-                        HelpHeader("目录", "挂载状态由电脑检查。点「重新检查挂载」后，电脑会重新检查这些目录，再把结果发回来。目录只能在电脑上的「图库」页增删。")
+                        HelpHeader("目录", "点击「重新检查挂载」将刷新电脑端的图库连接状态。\n图库目录的增删需在电脑端「图库」页操作。")
                     }
                 }
                 .contentWidthCap(max: 680)

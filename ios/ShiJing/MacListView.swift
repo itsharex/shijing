@@ -17,7 +17,7 @@ struct SetupView: View {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.largeTitle)
                             .foregroundStyle(.tint)
-                        Text("在手机上遥控电脑上的拾景：换一批壁纸、看当前的壁纸、整理不想要的。")
+                        Text("在移动端遥控电脑上的拾景：更换壁纸、预览大图或整理当前壁纸。")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
@@ -233,7 +233,7 @@ private struct EditMacAddressView: View {
                     TextField("端口", text: $port)
                         .iOSKeyboard(.numberPad)
                 } footer: {
-                    Text("保存前会连接新地址核对身份，原有的配对令牌、本地缓存和待处理操作都会保留。")
+                    Text("保存前会连接新地址验证设备身份，原有的配对状态、本地缓存与待处理操作均会保留。")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
