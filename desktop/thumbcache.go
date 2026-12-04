@@ -18,6 +18,8 @@ import (
 // 不用再从几十 MB 的原图解码。按「路径 + 大小 + 修改时间 + 宽度」算文件名，图片换了自然对不上；
 // 每次读壁纸文件夹时把不属于现在这批的删掉（pruneThumbCache），所以不会越攒越多。
 // thumbCacheDir 为空时不缓存（测试里不设）。
+const thumbJPEGQuality = 82 // 缩略图与横幅缓存 JPEG 品质（兼顾画质、磁盘占用与局域网传输体积）
+
 var (
 	thumbCacheDir   string
 	thumbCacheAsync bool // main.go 设为 true，缓存写盘在后台异步完成不阻塞上屏；测试保持同步以保证断言确定性
@@ -107,7 +109,7 @@ func writeThumbCache(file string, img image.Image) bool {
 	if err != nil {
 		return false
 	}
-	err = jpeg.Encode(tmp, img, &jpeg.Options{Quality: 88})
+	err = jpeg.Encode(tmp, img, &jpeg.Options{Quality: thumbJPEGQuality})
 	if tmp.Close() != nil || err != nil {
 		os.Remove(tmp.Name())
 		return false

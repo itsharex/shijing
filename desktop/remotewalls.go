@@ -262,11 +262,7 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 					return
 				}
 				var buf bytes.Buffer
-				q := 82
-				if cached {
-					q = 88
-				}
-				if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: q}); err != nil {
+				if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: thumbJPEGQuality}); err != nil {
 					return
 				}
 				data := buf.Bytes()

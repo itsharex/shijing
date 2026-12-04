@@ -13,6 +13,15 @@ settings:
     CURRENT_PROJECT_VERSION: "48"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEAD_CODE_STRIPPING: YES
+      LLVM_LTO: YES_THIN
+      STRIP_SWIFT_SYMBOLS: YES
+      COPY_PHASE_STRIP: YES
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
 # 开发团队 ID 写在本地的 ShiJing/Local.xcconfig（已 gitignore，不进公开仓库），Signing.xcconfig 可选地引用它
 configFiles:
   Debug: ShiJing/Signing.xcconfig
