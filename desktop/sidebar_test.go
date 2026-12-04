@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"runtime"
 	"testing"
 
@@ -101,3 +102,75 @@ func TestSupportsNativeLiquidGlassCallable(t *testing.T) {
 		t.Fatal("非 macOS 平台不应报告支持原生液态玻璃")
 	}
 }
+
+func TestHeroSlideshowButtonClicksIntoSlideshow(t *testing.T) {
+	f, tt := newFakeApp(t)
+	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 100)))
+	f.walls = wallpapers{
+		dir:      f.cfg.DestDir,
+		all:      []string{"/w/hero.jpg"},
+		hero:     bmp,
+		heroPath: "/w/hero.jpg",
+	}
+	f.wallsLoadedGen = f.wallsGen
+	tt.Frame()
+
+	click(t, tt, "幻灯片")
+	tt.Frame()
+	if !f.slideOpen {
+		t.Fatal("点击概览横幅右上角「幻灯片」按钮应进入幻灯片模式")
+	}
+}
+
+func TestSidebarCollapseAndFloatingTopNav(t *testing.T) {
+	f, _ := newFakeApp(t)
+	f.liquidGlassSidebar = true
+	tt := ui.NewTesterWith(f.view, 1040, 760, ui.TesterOptions{})
+	tt.SetTitleBar(ui.TitleBar{Height: titleBarHeight, Left: 78})
+	tt.Frame()
+
+	// 点击收起侧边栏 → 顶部悬浮图标导航可用
+	click(t, tt, "收起侧边栏")
+	tt.Frame()
+	if !f.sidebarCollapsed {
+		t.Fatal("点击「收起侧边栏」后 sidebarCollapsed 应为 true")
+	}
+	click(t, tt, "设置")
+	tt.Frame()
+	if f.page != pageSettings {
+		t.Fatalf("折叠后点击顶部悬浮导航「设置」应切换页面，实际 %q", f.page)
+	}
+	click(t, tt, "图库")
+	tt.Frame()
+	if f.page != pageLibrary {
+		t.Fatalf("折叠后点击顶部悬浮导航「图库」应切换页面，实际 %q", f.page)
+	}
+
+	// 验证状态持久化
+	f2, _ := newFakeApp(t)
+	f2.cfgPath = f.cfgPath
+	f2.loadUIState()
+	if !f2.sidebarCollapsed {
+		t.Error("侧边栏折叠状态应持久化到 ui_state.json")
+	}
+
+	// 点击展开侧边栏恢复
+	click(t, tt, "展开侧边栏")
+	tt.Frame()
+	if f.sidebarCollapsed {
+		t.Fatal("点击「展开侧边栏」后 sidebarCollapsed 应为 false")
+	}
+
+	// ⌥⌘S 快捷键切换折叠与展开
+	tt.Key(ui.Super|ui.Alt, ui.KeyS)
+	tt.Frame()
+	if !f.sidebarCollapsed {
+		t.Fatal("按 ⌥⌘S 应折叠侧边栏")
+	}
+	tt.Key(ui.Super|ui.Alt, ui.KeyS)
+	tt.Frame()
+	if f.sidebarCollapsed {
+		t.Fatal("再按 ⌥⌘S 应展开侧边栏")
+	}
+}
+

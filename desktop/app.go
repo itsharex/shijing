@@ -138,6 +138,7 @@ type app struct {
 	page               string
 	prevPage           string // 上一帧的页面：切页时把开着的说明气泡收起来
 	liquidGlassSidebar bool   // macOS 26 / 27 悬浮液态玻璃侧边栏（main.go 按系统能力启用）
+	sidebarCollapsed   bool   // 侧边栏折叠状态：收起后在顶部以液态玻璃图标悬浮条呈现导航
 	filter       dirPanel
 	sample       dirPanel
 	mounts       map[string]mountState

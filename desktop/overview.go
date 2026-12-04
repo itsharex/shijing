@@ -67,12 +67,17 @@ func (a *app) hero(c *ui.Context) {
 			}})
 
 		if canSlide {
-			ui.Row(c).Absolute().Top(14).Right(16).Gap(5).AlignItems(ui.Center).
-				Padding(5, 11).Radius(14).
-				Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.18), Interactive: true}).Children(func() {
+			slideBtn := ui.ButtonBase(c).Absolute().Top(14).Right(16).Row().Gap(5).AlignItems(ui.Center).
+				Padding(5, 11).Radius(14).Cursor(ui.CursorPointer).
+				Label("幻灯片").Tooltip("进入幻灯片模式").
+				Material(glass.Glass{Style: glass.Clear, Tint: ui.RGBA(0, 0, 0, 0.18), Interactive: true})
+			slideBtn.Children(func() {
 				ui.Icon(c, iconPlay).FontSize(11).TextColor(white.Alpha(0.95))
 				ui.Text(c, "幻灯片").FontSize(11.5).TextColor(white.Alpha(0.95)).SingleLine()
 			})
+			if slideBtn.Clicked() {
+				a.openSlideshowOf(heroPath)
+			}
 		}
 
 		ui.Row(c).Absolute().Left(24).Right(22).Bottom(20).Gap(16).AlignItems(ui.End).Children(func() {

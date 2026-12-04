@@ -16,6 +16,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	if !a.preview && !a.slideOpen {
 		a.undoKey(c) // 预览开着时由 previewKeys 接
+		if c.Shortcut(ui.Super|ui.Alt, ui.KeyS) {
+			a.toggleSidebar()
+		}
 	}
 	if a.scanWallpapers != nil && !a.walls.loading &&
 		(a.walls.dir != core.ExpandUser(a.cfg.DestDir) || a.wallsGen != a.wallsLoadedGen) {
@@ -42,7 +45,23 @@ func (a *app) view(c *ui.Context) {
 	t := applyTheme(c)
 	vibrant := c.Vibrancy()
 	glassSide := a.liquidGlassSidebar
-	if glassSide {
+	if a.sidebarCollapsed {
+		c.Root().Background(pageBg(t))
+		ui.Box(c).Fill().Background(pageBg(t)).Children(func() {
+			a.topBackdrop(c, t)
+			const topDrag = float32(60)
+			sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
+			a.viewH, a.viewW = sc.LayoutBounds().H-topDrag, sc.LayoutBounds().W
+			sc.Children(func() {
+				col := ui.Column(c).Padding(topDrag, 36, 32, 36).Gap(22)
+				a.pageColumn(c, col)
+			})
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag + 12).PassThrough().
+				Material(glass.ScrollEdge{Background: pageBg(t)})
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
+			a.floatingTopNav(c)
+		})
+	} else if glassSide {
 		c.Root().Background(pageBg(t))
 		ui.Box(c).Fill().Background(pageBg(t)).Children(func() {
 			// 1. 背景延伸层（模拟 Apple backgroundExtensionEffect）：
@@ -241,13 +260,122 @@ func (a *app) navEntries(c *ui.Context, t *ui.Theme) []navEntry {
 	}
 }
 
+// toggleSidebar 切换侧边栏展开 / 折叠，并持久化到 ui_state.json。
+func (a *app) toggleSidebar() {
+	a.sidebarCollapsed = !a.sidebarCollapsed
+	a.saveUIState()
+}
+
+// topBackdrop 在折叠态顶部悬浮液态玻璃导航条后方铺一层柔和的壁纸延伸色晕，向下平滑融入 pageBg。
+func (a *app) topBackdrop(c *ui.Context, t *ui.Theme) {
+	bg := pageBg(t)
+	heroBmp, _ := a.walls.shownHero()
+	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(112).Clip().Children(func() {
+		if heroBmp != nil {
+			alpha := float32(0.24)
+			if t.Dark {
+				alpha = 0.34
+			}
+			ui.Image(c, heroBmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Opacity(alpha)
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Material(glass.Blur{Radius: 22})
+		}
+		topFade := float32(0.24)
+		if t.Dark {
+			topFade = 0.14
+		}
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).LinearGradient(ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: bg.Alpha(topFade), At: 0},
+				{Color: bg.Alpha(0.65), At: 0.55},
+				{Color: bg, At: 1},
+			},
+		})
+	})
+}
+
+// floatingTopNav 是侧边栏折叠后浮在界面顶部的液态玻璃图标导航胶囊：
+// 左侧为展开侧边栏按钮，右侧为全部页面图标（悬停显示提示，图库有未挂载目录时右上角显示琥珀色提醒点）。
+func (a *app) floatingTopNav(c *ui.Context) {
+	t := c.Theme()
+	activeWin := c.WindowActive()
+	entries := a.navEntries(c, t)
+	ui.Row(c).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+		bar := ui.Themed(c, sidebarGlassTheme(t)).Row().AlignItems(ui.Center).Gap(4).
+			Padding(4, 8).Radius(20).
+			Material(glass.Glass{Clarity: 0.25})
+		_ = bar.Clicked() // 拦住悬浮条空白处点击，避免穿透到下方拖拽条或页面内容
+		bar.Children(func() {
+			gt := c.Theme()
+			expand := ui.ButtonBase(c).Size(32, 32).Radius(16).Center().
+				Label("展开侧边栏").Tooltip("展开侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
+			if expand.Hovered() {
+				expand.Background(gt.SurfaceHover)
+			}
+			expand.Children(func() {
+				ui.Icon(c, iconPanelLeft).FontSize(15).TextColor(gt.TextMuted)
+			})
+			if expand.Clicked() {
+				a.toggleSidebar()
+			}
+			ui.Box(c).Size(1, 16).Background(hairline(t)).Margin(0, 3)
+
+			for _, it := range entries {
+				selected := a.page == it.id
+				btn := ui.ButtonBase(c).Key(it.id).Size(36, 32).Radius(16).Center().
+					Label(it.label).Tooltip(it.label).Cursor(ui.CursorPointer)
+				var bg ui.Color
+				iconColor := gt.TextMuted
+				switch {
+				case selected && activeWin:
+					if t.Dark {
+						bg = t.Accent.Alpha(0.26)
+					} else {
+						bg = t.Accent.Alpha(0.15)
+					}
+					iconColor = t.Accent
+				case selected:
+					bg = gt.SurfacePressed
+					iconColor = gt.Text
+				case btn.Hovered():
+					bg = gt.SurfaceHover
+					iconColor = gt.Text
+				}
+				if bg.A > 0 {
+					btn.Background(bg)
+				}
+				if btn.Clicked() {
+					a.page = it.id
+				}
+				btn.Children(func() {
+					ui.Icon(c, it.icon).FontSize(15.5).TextColor(iconColor)
+					if it.id == pageLibrary && a.unmountedCount() > 0 {
+						ui.Box(c).Absolute().Top(5).Right(6).Size(6, 6).Radius(3).Background(t.Warning)
+					}
+				})
+			}
+		})
+	})
+}
+
 // glassSidebar 是 macOS 26 / 27 液态玻璃侧边栏：红绿灯下方精简为轻量分区标题与通透胶囊导航项，
 // 选中态使用柔和半透明着色胶囊 + 强调色图标，未选中项采用克制单色图标。
 func (a *app) glassSidebar(c *ui.Context) {
 	t := c.Theme()
 	ui.Box(c).Height(a.sidebarTopSpace(c)).Shrink(0).DragWindow()
-	ui.Row(c).Padding(0, 14, 8, 14).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Text(c, appName).FontSize(12).Bold().TextColor(t.TextMuted).SingleLine()
+	ui.Row(c).Padding(0, 10, 8, 14).AlignItems(ui.Center).DragWindow().Children(func() {
+		ui.Text(c, appName).FontSize(12).Bold().TextColor(t.TextMuted).Grow(1).SingleLine()
+		collapse := ui.ButtonBase(c).Size(26, 26).Radius(8).Center().
+			Label("收起侧边栏").Tooltip("收起侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
+		if collapse.Hovered() {
+			collapse.Background(t.SurfaceHover)
+		}
+		collapse.Children(func() {
+			ui.Icon(c, iconPanelLeft).FontSize(14).TextColor(t.TextMuted)
+		})
+		if collapse.Clicked() {
+			a.toggleSidebar()
+		}
 	})
 	entries := a.navEntries(c, t)
 	activeWin := c.WindowActive()
@@ -309,14 +437,25 @@ func (a *app) sidebar(c *ui.Context, vibrant bool) {
 	if a.liquidGlassSidebar {
 		listPad = []float32{0, 10, 10, 10}
 	}
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 18, 14, 18).DragWindow().Children(func() {
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 14, 14, 18).DragWindow().Children(func() {
 		if appIcon != nil {
 			ui.Image(c, appIcon).Size(34, 34)
 		}
-		ui.Column(c).Gap(1).Children(func() {
+		ui.Column(c).Gap(1).Grow(1).Children(func() {
 			ui.Text(c, appName).FontSize(16).Bold()
 			ui.Text(c, "壁纸采样").FontSize(11).TextColor(t.TextMuted)
 		})
+		collapse := ui.ButtonBase(c).Size(26, 26).Radius(7).Center().
+			Label("收起侧边栏").Tooltip("收起侧边栏（⌥⌘S）").Cursor(ui.CursorPointer)
+		if collapse.Hovered() {
+			collapse.Background(t.SurfaceHover)
+		}
+		collapse.Children(func() {
+			ui.Icon(c, iconPanelLeft).FontSize(14).TextColor(t.TextMuted)
+		})
+		if collapse.Clicked() {
+			a.toggleSidebar()
+		}
 	})
 
 	list := ui.Sidebar(c, &a.page, func() {

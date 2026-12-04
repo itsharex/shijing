@@ -23,6 +23,7 @@ type uiState struct {
 	SlideContain      bool          `json:"slide_contain,omitempty"`
 	SlideHideInfo     bool          `json:"slide_hide_info,omitempty"`
 	SlideNoAwake      bool          `json:"slide_no_awake,omitempty"`
+	SidebarCollapsed  bool          `json:"sidebar_collapsed,omitempty"`
 }
 
 type savedRun struct {
@@ -51,6 +52,7 @@ func (a *app) loadUIState() {
 	a.slideCover = !s.SlideContain
 	a.slideShowInfo = !s.SlideHideInfo
 	a.slideKeepAwake = !s.SlideNoAwake
+	a.sidebarCollapsed = s.SidebarCollapsed
 	if r := s.LastRun; r != nil {
 		a.last = &runResult{sum: r.Summary, err: savedError(r.Error), at: r.At}
 		if a.lastGood == nil && r.Error == "" {
@@ -83,6 +85,7 @@ func (a *app) saveUIState() {
 		SlideContain:      !a.slideCover,
 		SlideHideInfo:     !a.slideShowInfo,
 		SlideNoAwake:      !a.slideKeepAwake,
+		SidebarCollapsed:  a.sidebarCollapsed,
 	}
 	if r := a.last; r != nil {
 		s.LastRun = &savedRun{At: r.at, Summary: r.sum}
