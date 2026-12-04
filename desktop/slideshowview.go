@@ -10,24 +10,28 @@ import (
 )
 
 // slideshowOverlay 渲染铺满整个窗口的幻灯片层：纯黑底、双槽交叉淡入淡出、液态玻璃时钟卡与自动隐藏控制胶囊。
-func (a *app) slideshowOverlay(c *ui.Context) {
+// 返回 true 表示本帧已输出全屏黑底幻灯片层，调用方可跳过其下方被完全遮挡的主界面。
+func (a *app) slideshowOverlay(c *ui.Context) bool {
 	if !a.slideOpen {
-		return
+		return false
 	}
 	if a.running || len(a.walls.all) == 0 {
 		a.closeSlideshow(true)
-		return
+		return false
 	}
 	idx, list := a.slideIndex()
 	if idx < 0 || len(list) == 0 {
 		a.closeSlideshow(true)
-		return
+		return false
 	}
 	a.pumpPreview()
 
-	now := a.slideNow
-	if now.IsZero() {
-		now = time.Now()
+	// 定时器空闲秒数不再每秒刷新 slideNow；交互触发重绘时取实际当前时间（保留测试里推进到未来的 slideNow）
+	now := time.Now()
+	if !a.slideNow.IsZero() && a.slideNow.After(now) {
+		now = a.slideNow
+	} else {
+		a.slideNow = now
 	}
 	wall := a.slidePath
 	white := ui.RGB(255, 255, 255)
@@ -37,7 +41,7 @@ func (a *app) slideshowOverlay(c *ui.Context) {
 	switch {
 	case c.Shortcut(0, ui.KeyEscape):
 		a.closeSlideshow(true)
-		return
+		return false
 	case c.Shortcut(0, ui.KeySpace):
 		a.toggleSlidePlay(now)
 	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyDown):
@@ -145,6 +149,10 @@ func (a *app) slideshowOverlay(c *ui.Context) {
 			a.slideInfoCard(c, wall, now)
 		}
 	})
+	if a.slideOpen {
+		a.syncSlideWake(now)
+	}
+	return true
 }
 
 func (a *app) slideStatusPill(c *ui.Context, idx, total int, inFS bool, hudAlpha float32) {

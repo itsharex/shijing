@@ -303,7 +303,7 @@ func (a *app) isSampleOnlyMatcher() func(string) bool {
 // isSampleOnlySource 判断原图是否处于「仅采样」目录。
 // 存在嵌套目录时按最深匹配目录归属；同一目录同时出现在两边时按「仅采样」处理以防误删。
 func (a *app) isSampleOnlySource(src string) bool {
-	if src == "" {
+	if src == "" || len(a.cfg.SampleOnlyDirs) == 0 {
 		return false
 	}
 	p := mountKey(src)

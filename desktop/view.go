@@ -43,6 +43,18 @@ func (a *app) view(c *ui.Context) {
 		a.prevPage = a.page
 	}
 	t := applyTheme(c)
+	// 幻灯片是纯黑不透明全窗口层：打开时直接跳过底下完全被遮挡的侧边栏、毛玻璃和页面树，避免无谓的布局与 GPU 合成
+	if a.slideOpen {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		if a.slideshowOverlay(c) {
+			if !a.slideOpen {
+				// 本帧中由按钮回调关闭了幻灯片，立刻排下一帧恢复主界面
+				c.AnimationFrame()
+			}
+			a.commitState()
+			return
+		}
+	}
 	vibrant := c.Vibrancy()
 	glassSide := a.liquidGlassSidebar
 	if a.sidebarCollapsed {
@@ -122,7 +134,10 @@ func (a *app) view(c *ui.Context) {
 	a.pairModal(c)
 	a.qrPairModal(c)
 	a.renameModal(c)
-	a.slideshowOverlay(c)
+	// 若本帧在主界面内刚点开了幻灯片，立即叠加绘制，后续帧由顶部快路径独占渲染
+	if a.slideOpen {
+		a.slideshowOverlay(c)
+	}
 	a.commitState()
 }
 

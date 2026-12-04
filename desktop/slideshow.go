@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -23,12 +24,13 @@ const (
 	slideWaitMax = 3 * time.Second
 )
 
-// slideshowState 是幻灯片模式的状态（嵌入 app，主线程读写；slideOpenAtomic 供后台定时器快速短路）。
+// slideshowState 是幻灯片模式的状态（嵌入 app，主线程读写；slideOpenAtomic / slideNextWakeNano 供后台定时器快速短路）。
 // 视图渲染在 slideshowview.go。
 type slideshowState struct {
-	slideOpen        bool
-	slideOpenAtomic  atomic.Bool
-	slidePlaying     bool
+	slideOpen         bool
+	slideOpenAtomic   atomic.Bool
+	slideNextWakeNano atomic.Int64 // 下一次需要唤醒主线程的 UnixNano（math.MaxInt64 表示无需定时唤醒）
+	slidePlaying      bool
 	slideIntervalSec int
 	slideShuffle     bool
 	slideCover       bool
@@ -104,7 +106,6 @@ func (a *app) openSlideshowOf(wall string) {
 	now := time.Now()
 	a.preview = false
 	a.slideOpen = true
-	a.slideOpenAtomic.Store(true)
 	a.slidePlaying = true
 	a.slidePath = wall
 	a.slideSlot = 0
@@ -121,6 +122,8 @@ func (a *app) openSlideshowOf(wall string) {
 	a.slideHudHover = false
 	a.slideEnteredFS = false
 	a.slideHasPtr = false
+	a.syncSlideWake(now)
+	a.slideOpenAtomic.Store(true)
 	a.syncSlideKeepAwake()
 	a.pumpPreview()
 }
@@ -132,6 +135,7 @@ func (a *app) closeSlideshow(restoreFS bool) {
 	}
 	a.slideOpen = false
 	a.slideOpenAtomic.Store(false)
+	a.slideNextWakeNano.Store(math.MaxInt64)
 	a.slidePlaying = false
 	a.slideSlots = [2]string{}
 	a.slideWaitSince = time.Time{}
@@ -224,7 +228,44 @@ func (a *app) slideStep(delta int, now time.Time) {
 	a.slidePath = next
 	a.slideNextAt = now.Add(a.slideInterval())
 	a.slideWaitSince = time.Time{}
+	a.syncSlideWake(now)
 	a.pumpPreview()
+}
+
+// slideNextWake 计算下一次需要唤醒主线程的时间戳（UnixNano）；返回 math.MaxInt64 表示无需定时唤醒。
+// 覆盖三类真实事件：自动切图到期（含等待大图解码）、控制条自动隐藏到期、左下角时钟（HH:mm）翻分钟。
+func (a *app) slideNextWake(now time.Time) int64 {
+	if !a.slideOpen {
+		return math.MaxInt64
+	}
+	next := int64(math.MaxInt64)
+	consider := func(t time.Time) {
+		if t.IsZero() {
+			return
+		}
+		if ns := t.UnixNano(); ns < next {
+			next = ns
+		}
+	}
+	if a.slidePlaying && len(a.walls.all) > 1 {
+		if !a.slideWaitSince.IsZero() {
+			// 等待下一张大图解码期间保持 1 秒内轮询，最多持续 slideWaitMax
+			consider(now)
+		} else {
+			consider(a.slideNextAt)
+		}
+	}
+	if a.slidePlaying && !a.slideHudHover && !a.slideHudUntil.IsZero() && now.Before(a.slideHudUntil) {
+		consider(a.slideHudUntil)
+	}
+	if a.slideShowInfo {
+		consider(now.Truncate(time.Minute).Add(time.Minute))
+	}
+	return next
+}
+
+func (a *app) syncSlideWake(now time.Time) {
+	a.slideNextWakeNano.Store(a.slideNextWake(now))
 }
 
 // slideNextWall 返回下一张要播放的图片路径（用于预取和判断大图是否就绪）。
@@ -236,7 +277,7 @@ func (a *app) slideNextWall() string {
 	return list[(idx+1)%len(list)]
 }
 
-// tickSlideshow 每秒由定时器调用：更新时钟、检查控制条自动隐藏、到点时推进下一张。
+// tickSlideshow 在到期时由定时器调用：更新时钟、触发控制条隐藏、到点时推进下一张，并刷新下一次唤醒时间。
 func (a *app) tickSlideshow(now time.Time) {
 	if !a.slideOpen {
 		return
@@ -246,6 +287,11 @@ func (a *app) tickSlideshow(now time.Time) {
 		return
 	}
 	a.slideNow = now
+	defer func() {
+		if a.slideOpen {
+			a.syncSlideWake(now)
+		}
+	}()
 	if !a.slidePlaying || len(a.walls.all) <= 1 {
 		return
 	}
@@ -270,6 +316,7 @@ func (a *app) tickSlideshow(now time.Time) {
 
 func (a *app) touchSlideHUD(now time.Time) {
 	a.slideHudUntil = now.Add(slideHUDDur)
+	a.syncSlideWake(now)
 }
 
 func (a *app) toggleSlidePlay(now time.Time) {

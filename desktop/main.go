@@ -170,7 +170,7 @@ func main() {
 				}
 			}
 		}(win)
-		// 幻灯片定时驱动：每秒更新时钟并检查切图（未开幻灯片时通过 atomic 直接跳过，不唤醒主线程）
+		// 幻灯片定时驱动：只在到期（切图 / 控制条自动隐藏 / 时钟翻分钟）时唤醒主线程，空闲秒数直接跳过
 		go func(w *mygo.Window) {
 			tk := time.NewTicker(time.Second)
 			defer tk.Stop()
@@ -179,7 +179,7 @@ func main() {
 				case <-stopCh:
 					return
 				case now := <-tk.C:
-					if !a.slideOpenAtomic.Load() {
+					if !a.winVisible.Load() || !a.slideOpenAtomic.Load() || now.UnixNano() < a.slideNextWakeNano.Load() {
 						continue
 					}
 					w.Update(func() {

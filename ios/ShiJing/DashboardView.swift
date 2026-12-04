@@ -70,31 +70,38 @@ struct DashboardView: View {
             }
             // 「这次运行会删除不合格的原图」那个确认框挂在「换一批」按钮上（见 runButton）：
             // iPad、Duo 这种 regular 宽度上它是 popover，挂在整页上会飘到屏幕中间、离按钮很远。
-            .sensoryFeedback(.success, trigger: session.state?.last?.at) { old, new in
-                old != nil && new != nil && session.state?.last?.status == "ok"
+            .sensoryFeedback(.success, trigger: session.dashboardSlice?.last?.at) { old, new in
+                old != nil && new != nil && session.dashboardSlice?.last?.status == "ok"
             }
     }
 
     @ViewBuilder private var content: some View {
         if case .unpaired = session.connection {
             ConnectionFallback(session: session) { store.remove(session.macID) }
-        } else if let state = session.state {
+        } else if let dash = session.dashboardSlice {
             if width >= Self.twoColumnWidth {
-                wideLayout(state)
+                wideLayout(dash)
             } else {
                 List {
                     connectionSection
                     Section {
-                        heroCard(state, wide: false)
+                        heroCard(dash, wide: false)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }
                     signingSection
                     pendingSection
                     wallsSection(rows: 3)
-                    ProfilesSection(session: session, state: state)
-                    lastRunSection(state)
-                    overviewSection(state)
+                    ProfilesSection(
+                        session: session,
+                        profiles: dash.profiles,
+                        activeProfile: dash.activeProfile,
+                        activeProfileModified: dash.activeProfileModified,
+                        presets: dash.minPresets,
+                        running: dash.running
+                    )
+                    lastRunSection(dash.last)
+                    overviewSection(dash)
                 }
             }
         } else {
@@ -106,7 +113,7 @@ struct DashboardView: View {
 
     /// 宽屏（横屏、展开的内屏、iPad）：顶部一张横跨整行的状态卡（左边状态、右边换一批 / 停止，不滚动），
     /// 下面两栏：左边当前壁纸（占得宽、多放几张），右边上次运行和设置。两栏之间、左右两边的留白和顶部卡片对齐。
-    private func wideLayout(_ s: RemoteState) -> some View {
+    private func wideLayout(_ s: RemoteSession.DashboardSlice) -> some View {
         let gap = Self.wideGap
         return VStack(spacing: 0) {
             heroCard(s, wide: true)
@@ -125,8 +132,15 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1)
                 List {
-                    ProfilesSection(session: session, state: s)
-                    lastRunSection(s)
+                    ProfilesSection(
+                        session: session,
+                        profiles: s.profiles,
+                        activeProfile: s.activeProfile,
+                        activeProfileModified: s.activeProfileModified,
+                        presets: s.minPresets,
+                        running: s.running
+                    )
+                    lastRunSection(s.last)
                     overviewSection(s)
                 }
                 .contentMargins(.leading, gap / 2, for: .scrollContent)
@@ -144,14 +158,14 @@ struct DashboardView: View {
     private static let wideGap: CGFloat = 20
 
     private func openRequested() {
-        guard let name = session.openRequest, let w = session.walls.first(where: { $0.name == name }) else { return }
+        guard let name = session.openRequest, let w = session.wall(named: name) else { return }
         session.openRequest = nil
         showAll = false
         previewing = w
     }
 
     /// 顶部的横幅卡：背景轮播状态隔离在 `HeroCardContainer` 内，每 10 秒换图时不重建整个概览页和网格。
-    private func heroCard(_ s: RemoteState, wide: Bool) -> some View {
+    private func heroCard(_ s: RemoteSession.DashboardSlice, wide: Bool) -> some View {
         let allowRotate = tabActive && scenePhase == .active && previewing == nil && slideshowStart == nil && !showAll && !s.running
         return HeroCardContainer(
             session: session,
@@ -196,7 +210,7 @@ struct DashboardView: View {
     }
 
     @ViewBuilder
-    private func heroPanel(_ s: RemoteState, wide: Bool, button: Bool = true) -> some View {
+    private func heroPanel(_ s: RemoteSession.DashboardSlice, wide: Bool, button: Bool = true) -> some View {
         let text = VStack(alignment: .leading, spacing: 4) {
             Text(s.eyebrow).font(.subheadline).foregroundStyle(.secondary)
             Text(s.title).font(.title2.bold()).lineLimit(2)
@@ -209,7 +223,7 @@ struct DashboardView: View {
                 HStack(alignment: .center, spacing: 20) {
                     text.frame(maxWidth: .infinity, alignment: .leading)
                     if s.running {
-                        stopButton(s).buttonStyle(.bordered).controlSize(.large)
+                        StopRunButton(session: session).buttonStyle(.bordered).controlSize(.large)
                     } else if session.connection == .live {
                         runButton(s).frame(width: 220)
                     }
@@ -219,14 +233,7 @@ struct DashboardView: View {
                 if !s.running && button && session.connection == .live { runButton(s) }
             }
             if s.running {
-                StepsView(state: s)
-                progressBlock(s)
-                if s.steps.contains(Step.filter.rawValue) {
-                    deleteRow(s).font(.subheadline)
-                }
-                if !wide {
-                    stopButton(s).buttonStyle(.bordered).frame(maxWidth: .infinity)
-                }
+                HeroRunProgressView(session: session, wide: wide)
             }
         }
     }
@@ -288,33 +295,9 @@ struct DashboardView: View {
         }
     }
 
-    private func progressBlock(_ s: RemoteState) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if s.fraction >= 0 {
-                ProgressView(value: s.fraction) {
-                    progressLabel(s)
-                }
-            } else {
-                ProgressView { progressLabel(s) }
-            }
-            if let line = s.lastLine, !line.isEmpty {
-                Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-    }
-
-    private func stopButton(_ s: RemoteState) -> some View {
-        Button(role: .destructive) {
-            Task { await session.stop() }
-        } label: {
-            Label(s.stopping ? "正在停止…" : "停止", systemImage: "stop.circle")
-        }
-        .disabled(s.stopping || session.busy || session.offline)
-    }
-
     /// 「换一批」按钮下面的说明：点不了的原因、目录访问不了、会删原图。
     /// 连不上时不画那块点不动的按钮，这里换成一行「连上电脑后才能换一批」——在毛玻璃上显示，叠在图上会看不清。
-    private func runNote(_ s: RemoteState) -> String? {
+    private func runNote(_ s: RemoteSession.DashboardSlice) -> String? {
         if session.offline { return "连接电脑后才能换一批。" }
         if let b = s.blocked { return b }
         if s.unmounted > 0 { return "上次检查有 \(s.unmounted) 个图库目录未连接，更换壁纸前将重新检查。" }
@@ -322,7 +305,7 @@ struct DashboardView: View {
         return nil
     }
 
-    private func runButton(_ s: RemoteState) -> some View {
+    private func runButton(_ s: RemoteSession.DashboardSlice) -> some View {
                 Button {
                     if s.willDelete {
                         confirmDelete = true
@@ -354,7 +337,7 @@ struct DashboardView: View {
                     Button("只模拟筛选，不删除") { Task { await session.run(deleteOriginals: false) } }
                     Button("取消", role: .cancel) {}
                 } message: {
-                    Text(session.state?.deleteNote ?? "")
+                    Text(s.deleteNote ?? "")
                 }
     }
 
@@ -385,35 +368,8 @@ struct DashboardView: View {
         }
     }
 
-    private func progressLabel(_ s: RemoteState) -> some View {
-        HStack {
-            Text(s.label ?? "").font(.subheadline.bold())
-            Spacer()
-            if s.fraction >= 0 {
-                Text(s.fraction, format: .percent.precision(.fractionLength(0)))
-                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }
-        }
-    }
-
-    private func deleteRow(_ s: RemoteState) -> some View {
-        let n = s.runDelete ? s.deleted : s.rejected
-        let title = s.runDelete ? "已删除 \(n) 张不合格原图" : "发现 \(n) 张不合格（模拟运行，未删除）"
-        return Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if s.deleteFailed > 0 {
-                    Text("\(s.deleteFailed) 张删除失败，详情看电脑上的日志").font(.footnote).foregroundStyle(.red)
-                }
-            }
-        } icon: {
-            Image(systemName: s.runDelete ? "trash" : "eye")
-                .foregroundStyle(n == 0 ? Color.secondary : (s.runDelete ? Color.red : Color.orange))
-        }
-    }
-
-    @ViewBuilder private func lastRunSection(_ s: RemoteState) -> some View {
-        if let l = s.last {
+    @ViewBuilder private func lastRunSection(_ last: LastRun?) -> some View {
+        if let l = last {
             let style = lastStyle(l)
             Section("上一轮对比") {
                 // 换上了几张、什么时候换的，横幅卡上已经写了；这里只列时间和对比出来的指标
@@ -463,8 +419,8 @@ struct DashboardView: View {
         }
     }
 
-    private func overviewSection(_ s: RemoteState) -> some View {
-        StatusSection(state: s)
+    private func overviewSection(_ s: RemoteSession.DashboardSlice) -> some View {
+        StatusSection(slice: s)
     }
 
     /// 待删原图的两个去处，放在同一个分组里（以前是两块分开的，看着像同一件事说了两遍）：
@@ -472,7 +428,7 @@ struct DashboardView: View {
     /// - 这台手机记下的：离线时点的「删除原图」，连上后要本人再确认一次才会删。
     /// 一个是电脑的队列、一个是手机的队列，标题里写清楚，别让人以为是同一个。
     @ViewBuilder private var pendingSection: some View {
-        let desk = session.state?.pending ?? 0
+        let desk = session.pendingCount
         let mine = session.queuedDeletes.count
         if desk > 0 || mine > 0 {
             Section {
@@ -528,7 +484,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
     @State private var slideName: String?
 
     private var shownHero: Wallpaper? {
-        if let slideName, let w = session.walls.first(where: { $0.name == slideName }) { return w }
+        if let slideName, let w = session.wall(named: slideName) { return w }
         return session.hero
     }
 
@@ -610,7 +566,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
             #endif
             let walls = session.walls
             guard allowRotate, !ProcessInfo.processInfo.isLowPowerModeEnabled, walls.count > 1 else { continue }
-            let start = shownHero.flatMap { cur in walls.firstIndex { $0.name == cur.name } } ?? 0
+            let start = shownHero.flatMap { session.wallIndex(named: $0.name) } ?? 0
             for step in 1...min(5, walls.count - 1) {
                 let next = walls[(start + step) % walls.count]
                 guard await ImageStore.shared.load(session, next.name, heroKind(next)) != nil else { continue }
@@ -624,13 +580,87 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
     }
 }
 
-/// 运行步骤：筛选 → 采样 → 复制 → 刷新，做完的打勾、正在做的高亮。
-struct StepsView: View {
-    let state: RemoteState
+/// 运行中高频进度观察视图：把 SSE 推送的阶段、进度条、日志与删除计数隔离在这里，
+/// 避免运行期间重建整个概览页（缩略图网格、方案列表、上一轮对比、状态区）。
+private struct HeroRunProgressView: View {
+    let session: RemoteSession
+    let wide: Bool
 
     var body: some View {
-        let steps = state.steps.compactMap(Step.init(rawValue:))
-        let current = steps.firstIndex { $0.rawValue == state.stage } ?? 0
+        if let p = session.runProgress {
+            StepsView(steps: p.steps, stage: p.stage)
+            VStack(alignment: .leading, spacing: 8) {
+                if p.fraction >= 0 {
+                    ProgressView(value: p.fraction) {
+                        progressLabel(p)
+                    }
+                } else {
+                    ProgressView { progressLabel(p) }
+                }
+                if let line = p.lastLine, !line.isEmpty {
+                    Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            if p.steps.contains(Step.filter.rawValue) {
+                deleteRow(p).font(.subheadline)
+            }
+            if !wide {
+                StopRunButton(session: session).buttonStyle(.bordered).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func progressLabel(_ p: RemoteSession.RunProgress) -> some View {
+        HStack {
+            Text(p.label ?? "").font(.subheadline.bold())
+            Spacer()
+            if p.fraction >= 0 {
+                Text(p.fraction, format: .percent.precision(.fractionLength(0)))
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+
+    private func deleteRow(_ p: RemoteSession.RunProgress) -> some View {
+        let n = p.runDelete ? p.deleted : p.rejected
+        let title = p.runDelete ? "已删除 \(n) 张不合格原图" : "发现 \(n) 张不合格（模拟运行，未删除）"
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if p.deleteFailed > 0 {
+                    Text("\(p.deleteFailed) 张删除失败，详情看电脑上的日志").font(.footnote).foregroundStyle(.red)
+                }
+            }
+        } icon: {
+            Image(systemName: p.runDelete ? "trash" : "eye")
+                .foregroundStyle(n == 0 ? Color.secondary : (p.runDelete ? Color.red : Color.orange))
+        }
+    }
+}
+
+/// 运行中停止按钮：独立观察 `runProgress.stopping`，宽屏布局下也不会让外层概览页订阅高频进度。
+private struct StopRunButton: View {
+    let session: RemoteSession
+
+    var body: some View {
+        let stopping = session.runProgress?.stopping == true
+        Button(role: .destructive) {
+            Task { await session.stop() }
+        } label: {
+            Label(stopping ? "正在停止…" : "停止", systemImage: "stop.circle")
+        }
+        .disabled(stopping || session.busy || session.offline)
+    }
+}
+
+/// 运行步骤：筛选 → 采样 → 复制 → 刷新，做完的打勾、正在做的高亮。
+struct StepsView: View {
+    let steps: [String]
+    let stage: String?
+
+    var body: some View {
+        let steps = self.steps.compactMap(Step.init(rawValue:))
+        let current = steps.firstIndex { $0.rawValue == stage } ?? 0
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) { items(steps, current, showLines: true) }
             HStack(spacing: 10) { items(steps, current, showLines: false) }

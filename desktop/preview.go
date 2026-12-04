@@ -363,7 +363,7 @@ func (a *app) previewModal(c *ui.Context) {
 					// 1. 无白框壁纸画布 + 右上角悬浮页码/翻页玻璃胶囊
 					//    焦点放在图片上而不是第一个按钮上：按钮有焦点时空格 / 回车会按下它，翻页的空格就不灵了
 					box := ui.Box(c).Size(boxW, boxH).Radius(14).Clip().
-						Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.50)).
+						Border(1, ui.RGBA(255, 255, 255, 0.14)).
 						Label("预览图片").Focusable().FocusRing(false).AutoFocus()
 					if bmp == nil {
 						msg := "正在载入…"

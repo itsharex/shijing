@@ -173,10 +173,12 @@ struct FilmStrip: View {
                     WallImage(session: session, wall: w)
                         .frame(width: Self.thumb.width, height: Self.thumb.height)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1) // 直接浮在图上，给一点阴影
                         .overlay {
                             if w.name == current {
                                 RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2)
+                            } else {
+                                // 用轻量 0.5pt 暗边替代逐格 `.shadow`，快速拖动胶片条时不做离屏阴影渲染
+                                RoundedRectangle(cornerRadius: 4).strokeBorder(.black.opacity(0.45), lineWidth: 0.5)
                             }
                         }
                         .scaleEffect(w.name == current ? 1.12 : 1)

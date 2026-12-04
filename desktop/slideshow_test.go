@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -205,5 +206,99 @@ func TestSlideshowOrderStepWaitAndFormatting(t *testing.T) {
 	f.tickSlideshow(due.Add(slideWaitMax))
 	if f.slidePath != next {
 		t.Fatalf("达到 slideWaitMax 应兜底切到 %q，实际 %q", next, f.slidePath)
+	}
+}
+
+func TestSlideshowSkipsOccludedMainUI(t *testing.T) {
+	f, tt := newFakeApp(t)
+	img := image.NewRGBA(image.Rect(0, 0, 16, 9))
+	bmp := ui.NewBitmap(img)
+	walls := []string{"/w/a.jpg", "/w/b.jpg"}
+	f.walls = wallpapers{
+		dir:      core.ExpandUser(f.cfg.DestDir),
+		hero:     bmp,
+		heroPath: walls[0],
+		thumbs:   map[string]*ui.Bitmap{walls[0]: bmp, walls[1]: bmp},
+		all:      walls,
+	}
+	f.wallsLoadedGen = f.wallsGen
+
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "换一批壁纸"); !ok {
+		t.Fatal("主界面未打开幻灯片时应能找到「换一批壁纸」按钮")
+	}
+
+	f.openSlideshowOf(walls[0])
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "退出幻灯片"); !ok {
+		t.Fatal("打开幻灯片后应渲染幻灯片控制条")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "换一批壁纸"); ok {
+		t.Fatal("全屏不透明幻灯片打开时不应继续构建被遮挡的底层主界面")
+	}
+
+	// 关闭后下一帧主界面恢复
+	click(t, tt, "退出幻灯片")
+	tt.Frame()
+	if f.slideOpen {
+		t.Fatal("点退出后幻灯片应关闭")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "换一批壁纸"); !ok {
+		t.Fatal("退出幻灯片后主界面应立即恢复")
+	}
+}
+
+func TestSlideshowNextWakeSchedule(t *testing.T) {
+	f, _ := newFakeApp(t)
+	f.walls = wallpapers{
+		dir: core.ExpandUser(f.cfg.DestDir),
+		all: []string{"/w/a.jpg", "/w/b.jpg"},
+	}
+	f.wallsLoadedGen = f.wallsGen
+	f.slideIntervalSec = 30
+	f.slideShowInfo = true
+
+	base := time.Date(2026, 12, 4, 21, 0, 5, 0, time.UTC)
+	f.openSlideshowOf("/w/a.jpg")
+	f.slideNow = base
+	f.slideNextAt = base.Add(30 * time.Second)
+	f.slideHudUntil = base.Add(slideHUDDur)
+	f.slideHudHover = false
+
+	// 1. 刚打开时：HUD 隐藏 (21:00:08.5) 早于切图 (21:00:35) 和整分钟 (21:01:00)
+	if got, want := f.slideNextWake(base), base.Add(slideHUDDur).UnixNano(); got != want {
+		t.Fatalf("HUD 尚未隐藏时应先唤醒 HUD 到期: got=%v want=%v", time.Unix(0, got), time.Unix(0, want))
+	}
+
+	// 2. HUD 已过期后：下次切图 (21:00:35) 早于整分钟 (21:01:00)
+	afterHUD := base.Add(4 * time.Second)
+	if got, want := f.slideNextWake(afterHUD), f.slideNextAt.UnixNano(); got != want {
+		t.Fatalf("HUD 隐藏后应唤醒切图到期: got=%v want=%v", time.Unix(0, got), time.Unix(0, want))
+	}
+
+	// 3. 切图设在整分钟之后：应先在整分钟 (21:01:00) 唤醒更新 HH:mm 时钟
+	f.slideNextAt = base.Add(90 * time.Second)
+	nextMin := base.Truncate(time.Minute).Add(time.Minute)
+	if got, want := f.slideNextWake(afterHUD), nextMin.UnixNano(); got != want {
+		t.Fatalf("开启时钟时应先在整分钟唤醒: got=%v want=%v", time.Unix(0, got), time.Unix(0, want))
+	}
+
+	// 4. 暂停 + 显示时钟：只按整分钟唤醒
+	f.slidePlaying = false
+	if got, want := f.slideNextWake(afterHUD), nextMin.UnixNano(); got != want {
+		t.Fatalf("暂停且开时钟应仅在整分钟唤醒: got=%v want=%v", time.Unix(0, got), time.Unix(0, want))
+	}
+
+	// 5. 暂停 + 关闭时钟：无需定时唤醒
+	f.slideShowInfo = false
+	if got := f.slideNextWake(afterHUD); got != math.MaxInt64 {
+		t.Fatalf("暂停且关时钟应返回 MaxInt64（不唤醒），实际 %d", got)
+	}
+
+	// 6. 播放中等待大图解码：立即允许下一个 tick 复检
+	f.slidePlaying = true
+	f.slideWaitSince = afterHUD
+	if got := f.slideNextWake(afterHUD); got != afterHUD.UnixNano() {
+		t.Fatalf("等待解码时应保持即时复检，实际 %d", got)
 	}
 }

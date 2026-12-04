@@ -49,6 +49,77 @@ final class RemoteSession {
         }
     }
 
+    /// 概览页专用低频切片：剔除运行期高频进度字段（stage/done/total/fraction/label/lastLine/deleted 等），
+    /// 换壁纸期间 SSE 推送进度时概览页网格、方案、上一轮对比和状态区均不重建。
+    struct DashboardSlice: Equatable {
+        var eyebrow: String
+        var title: String
+        var running: Bool
+        var blocked: String?
+        var unmounted: Int
+        var willDelete: Bool
+        var deleteNote: String?
+        var last: LastRun?
+        var nextAuto: Double?
+        var wallpapers: Int
+        var dest: String
+        var sampleCount: Int
+        var libraryDirs: Int
+        var minPresets: [ResolutionPreset]?
+        var activeProfile: String?
+        var activeProfileModified: Bool?
+        var profiles: [ConfigProfile]?
+
+        var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+
+        init(_ s: RemoteState) {
+            eyebrow = s.eyebrow
+            title = s.title
+            running = s.running
+            blocked = s.blocked
+            unmounted = s.unmounted
+            willDelete = s.willDelete
+            deleteNote = s.deleteNote
+            last = s.last
+            nextAuto = s.nextAuto
+            wallpapers = s.wallpapers
+            dest = s.dest
+            sampleCount = s.settings?.sampleCount ?? s.sampleCount
+            libraryDirs = s.libraryDirs
+            minPresets = s.settings?.minPresets
+            activeProfile = s.activeProfile
+            activeProfileModified = s.activeProfileModified
+            profiles = s.profiles
+        }
+    }
+
+    /// 运行中高频进度切片：仅由顶部横幅卡片内的进度子视图与停止按钮观察。
+    struct RunProgress: Equatable {
+        var stopping: Bool
+        var steps: [String]
+        var stage: String?
+        var fraction: Double
+        var label: String?
+        var lastLine: String?
+        var runDelete: Bool
+        var rejected: Int
+        var deleted: Int
+        var deleteFailed: Int
+
+        init(_ s: RemoteState) {
+            stopping = s.stopping
+            steps = s.steps
+            stage = s.stage
+            fraction = s.fraction
+            label = s.label
+            lastLine = s.lastLine
+            runDelete = s.runDelete
+            rejected = s.rejected
+            deleted = s.deleted
+            deleteFailed = s.deleteFailed
+        }
+    }
+
     let macID: SavedMac.ID
     var mac: SavedMac
     var connection: Connection = .connecting
@@ -63,16 +134,21 @@ final class RemoteSession {
     var excludedCount = -1
     var lastRunAt: Double = 0
     var settingsSlice: SettingsSlice?
+    var dashboardSlice: DashboardSlice?
+    var runProgress: RunProgress?
     /// 正在等「换一批」「停止」的响应
     var busy = false
     /// 上一次操作失败的原因（界面上弹提示）
     var actionError: String?
     /// 壁纸文件夹里的图（和桌面同样的顺序）；walls_rev 变了就重新拉
-    var walls: [Wallpaper] = []
+    var walls: [Wallpaper] = [] {
+        didSet { rebuildWallIndex() }
+    }
+    @ObservationIgnored private var wallIndexMap: [String: Int] = [:]
     var wallsRev: String?
     /// 横幅图的文件名（桌面概览顶部那张）；旧版桌面端没给时用第一张
     var heroName: String?
-    var hero: Wallpaper? { walls.first { $0.name == heroName } ?? walls.first }
+    var hero: Wallpaper? { heroName.flatMap { wall(named: $0) } ?? walls.first }
     /// 正在移出 / 删除的那张
     var acting: String?
     /// 现在显示的状态是从磁盘快照来的（还没连上过）：界面上标「离线 · X 前同步」
@@ -121,6 +197,34 @@ final class RemoteSession {
         if lastRunAt != nextLastAt { lastRunAt = nextLastAt }
         let nextSlice = state.map(SettingsSlice.init)
         if settingsSlice != nextSlice { settingsSlice = nextSlice }
+        let nextDash = state.map(DashboardSlice.init)
+        if dashboardSlice != nextDash { dashboardSlice = nextDash }
+        let nextProg = state.flatMap { $0.running ? RunProgress($0) : nil }
+        if runProgress != nextProg { runProgress = nextProg }
+    }
+
+    private func rebuildWallIndex() {
+        var map: [String: Int] = [:]
+        map.reserveCapacity(walls.count)
+        for (i, w) in walls.enumerated() where map[w.name] == nil {
+            map[w.name] = i
+        }
+        wallIndexMap = map
+    }
+
+    /// 按文件名 O(1) 查下标（读取 `walls` 维持 Observation 追踪，避免手势与翻页帧上的线性扫描）。
+    func wallIndex(named name: String) -> Int? {
+        let list = walls
+        guard let idx = wallIndexMap[name], list.indices.contains(idx), list[idx].name == name else {
+            return list.firstIndex { $0.name == name }
+        }
+        return idx
+    }
+
+    /// 按文件名 O(1) 查壁纸项。
+    func wall(named name: String) -> Wallpaper? {
+        let list = walls
+        return wallIndex(named: name).map { list[$0] }
     }
 
     init(mac: SavedMac, store: MacStore) {

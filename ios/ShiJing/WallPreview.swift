@@ -77,7 +77,7 @@ struct WallPreview: View {
     }
 
     var walls: [Wallpaper] { session.walls }
-    var index: Int? { walls.firstIndex { $0.name == current } }
+    var index: Int? { session.wallIndex(named: current) }
     var wall: Wallpaper? { index.map { walls[$0] } }
 
     /// 判断版式用的尺寸：窗口的大小，不是页面当场量到的 `screenSize`。
@@ -280,7 +280,7 @@ private struct PreviewCanvas: View {
     private static let panelDistance: CGFloat = 40
 
     private var walls: [Wallpaper] { session.walls }
-    private var index: Int? { walls.firstIndex { $0.name == current } }
+    private var index: Int? { session.wallIndex(named: current) }
     private var wall: Wallpaper? { index.map { walls[$0] } }
     private var dragProgress: CGFloat { min(max(dragY, 0) / 400, 1) }
     private var zoomed: Bool { scale > 1.01 }

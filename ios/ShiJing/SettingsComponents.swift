@@ -79,15 +79,15 @@ extension View {
 
 /// 概览里的「状态」：只读，和电脑概览顶部的摘要条对应（壁纸文件夹、张数、图库、下次自动换）。改设置去「设置」页。
 struct StatusSection: View {
-    let state: RemoteState
+    let slice: RemoteSession.DashboardSlice
 
     var body: some View {
         Section {
-            LabeledContent("壁纸文件夹", value: state.dest)
-            LabeledContent("现在有", value: "\(state.wallpapers) 张")
-            LabeledContent("每次换", value: "\(state.settings?.sampleCount ?? state.sampleCount) 张")
-            LabeledContent("图库目录", value: "\(state.libraryDirs) 个")
-            if let next = state.nextAutoDate {
+            LabeledContent("壁纸文件夹", value: slice.dest)
+            LabeledContent("现在有", value: "\(slice.wallpapers) 张")
+            LabeledContent("每次换", value: "\(slice.sampleCount) 张")
+            LabeledContent("图库目录", value: "\(slice.libraryDirs) 个")
+            if let next = slice.nextAutoDate {
                 LabeledContent("下次自动换") {
                     Text(next, format: .dateTime.month().day().hour().minute())
                 }
