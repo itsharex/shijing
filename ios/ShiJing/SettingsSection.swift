@@ -327,7 +327,7 @@ struct SettingsPage: View {
                 }
             }
         } header: {
-            HelpHeader("自动换壁纸", "电脑上的拾景开着时按这个间隔自动换一批。自动运行不会删除原图。")
+            HelpHeader("自动换壁纸", "电脑上的拾景运行期间按此间隔自动更换一批。自动运行不删除原图。")
         }
     }
 
@@ -336,7 +336,7 @@ struct SettingsPage: View {
         Section {
             toggle("刷新系统壁纸", set.refreshWallpaper, key: "refresh_wallpaper", disabled: disabled)
         } header: {
-            HelpHeader("系统", "更换一批后重启 macOS 的壁纸服务，否则系统会继续轮换已经删掉的旧图。图库目录的添加和移除、归档位置等在电脑上修改。")
+            HelpHeader("系统", "更换一批后重启 macOS 的壁纸服务，否则系统会继续轮换已删除的旧图。图库目录的添加、移除以及归档位置等在电脑上修改。")
         }
     }
 
@@ -394,7 +394,7 @@ struct SettingsPage: View {
                 }
             }
         } header: {
-            HelpHeader("归档", "每次选中的图片会在图库旁边留一份链接，每次运行前清掉上一批。位置和文件夹名在电脑上改。")
+            HelpHeader("归档", "每次选中的图片会在图库旁保留一份链接，每次运行前清空上一批。位置和文件夹名称在电脑上修改。")
         }
     }
 
@@ -412,7 +412,7 @@ struct SettingsPage: View {
                 LabeledContent("图库目录", value: "\(state.libraryDirs) 个")
             }
         } header: {
-            HelpHeader("图库", "筛选 + 采样会先删掉不合格的原图；仅采样不动文件。目录只能在电脑上的「图库」页增删，手机上是只读的。")
+            HelpHeader("图库", "筛选 + 采样会先删除不合格的原图；仅采样不修改原文件。目录只能在电脑的「图库」页增删，手机端仅支持查看。")
         }
     }
 

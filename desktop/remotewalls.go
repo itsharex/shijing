@@ -159,7 +159,7 @@ func serveCachedJPEG(w http.ResponseWriter, file string) bool {
 }
 
 // handleWallImage 返回缩小后的 JPEG。文件名带进缓存键，同一张图在手机上缓存住就不用再要。
-// 命中磁盘缓存直接流式发原 JPEG，不走二次编解码也不占解码信号量；未命中时排队监听请求取消。
+// 命中磁盘缓存直接流式发送原 JPEG，不经过二次编解码，也不占用解码信号量；未命中时排队监听请求取消。
 func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, _ string) {
 		name := r.PathValue("name")

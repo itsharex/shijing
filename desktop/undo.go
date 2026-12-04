@@ -119,7 +119,7 @@ func (a *app) undoRemove() error {
 	}
 	r := a.undo[len(a.undo)-1]
 	if _, err := os.Lstat(r.wall); err == nil {
-		return softErr("壁纸文件夹里已经有同名文件，没法放回 " + filepath.Base(r.wall))
+		return softErr("壁纸文件夹里已有同名文件，无法恢复 " + filepath.Base(r.wall))
 	}
 	if err := moveFile(r.stash, r.wall); err != nil {
 		return actionErr("撤销失败", err)

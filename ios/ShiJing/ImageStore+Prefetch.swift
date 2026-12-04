@@ -19,7 +19,7 @@ extension ImageStore {
         let names = session.walls.map(\.name)
         let heroName = session.heroName
         let wantOriginals = Self.originalsEnabled
-        // 进度按壁纸算：这一批多少张就是多少（缩略图、横幅很小，不算；大图和原图各走一遍这个数）
+        // 进度按壁纸算：这一批多少张就是多少（缩略图、横幅很小，不算；大图和原图各自按该数量计数）
         prefetchTotal = names.count
         prefetchDone = 0
         prefetchOriginalDone = 0

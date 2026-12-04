@@ -7,7 +7,7 @@ struct RemoteState: Codable, Equatable {
     var title: String
     var running: Bool
     var stopping: Bool
-    /// 这次会走哪几步：filter / scan / copy / refresh
+    /// 本次执行的阶段列表：filter / scan / copy / refresh
     var steps: [String]
     var stage: String?
     var done: Int

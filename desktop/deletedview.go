@@ -34,8 +34,8 @@ func (a *app) deletedPage(c *ui.Context) {
 	// 两个类型标签（点一下只看这类，再点取消）+ 数量和最近一次
 	byFilter, manual := core.CountDeletions(recs)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		a.delTypeChip(c, "筛选删除", byFilter, &a.delFilter, "筛选时按规则删掉的（竖屏、接近正方形、分辨率不足）")
-		a.delTypeChip(c, "手动删除", manual, &a.delManual, "在预览、右键菜单或手机上点「删除图库里的原图」删掉的")
+		a.delTypeChip(c, "筛选删除", byFilter, &a.delFilter, "筛选时按规则删除的（竖屏、接近正方形、分辨率不足）")
+		a.delTypeChip(c, "手动删除", manual, &a.delManual, "在预览、右键菜单或手机上点击「删除图库里的原图」删除的")
 		ui.Spacer(c)
 		muted(c, fmt.Sprintf("共 %s 张 · 最近一次 %s", humanCount(len(recs)), recs[0].At.Format("2006年1月2日 15:04")))
 	})
@@ -73,7 +73,7 @@ func (a *app) deletedPage(c *ui.Context) {
 			if closed {
 				state = "点击展开"
 			}
-			// ToggleBase 就是「能点、能按空格」的一行，样子自己画：箭头跟着 a.delClosed 走
+			// ToggleBase 就是「能点、能按空格」的一行，样子自己画：箭头方向随 a.delClosed 变化
 			head := ui.ToggleBase(c, &closed).Row().Gap(8).AlignItems(ui.Center).Padding(0, 4).
 				Cursor(ui.CursorPointer).
 				Label(fmt.Sprintf("%s，%d 张，%s", dayLabel, len(group), state))

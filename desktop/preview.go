@@ -106,8 +106,8 @@ const (
 	actRemove     = "移出壁纸文件夹"
 	actExclude    = "移出并不再选它"
 	actDelete     = "删除图库里的原图…"
-	actRemoveTip  = "只删掉壁纸文件夹里的这一份，图库里的原图不动，以后还可能再被选中"
-	actExcludeTip = "同「移出壁纸文件夹」，原图不动；另外把它加进「不再选的图片」，以后采样跳过它（图库页可以恢复）"
+	actRemoveTip  = "只删除壁纸文件夹里的这一份，图库里的原图保留，以后仍可能再次选中"
+	actExcludeTip = "同「移出壁纸文件夹」，图库原图保留，并加入「不再选的图片」，以后采样时跳过（可在图库页恢复）"
 	actDeleteTip  = "从图库里删除原图，不可撤销，会记进删除记录"
 )
 
@@ -394,7 +394,7 @@ func (a *app) previewModal(c *ui.Context) {
 			ui.Row(c).AlignSelf(ui.Stretch).Gap(6).AlignItems(ui.Center).Children(func() {
 				muted(c, note).Grow(1).Shrink(1).MinWidth(0)
 				ui.Icon(c, iconInfo).FontSize(13).TextColor(t.TextMuted).Label("键盘用法").Tooltip(
-					"「移出」只删壁纸文件夹里的这一份，图库里的原图不动；「不再选它」还会让以后的采样跳过它。\n" + a.previewKeyHint())
+					"「移出」只删除壁纸文件夹里的这一份，图库里的原图保留；「不再选它」还会让以后的采样跳过它。\n" + a.previewKeyHint())
 			})
 		})
 	}).Label("壁纸预览")

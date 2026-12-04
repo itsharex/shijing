@@ -33,7 +33,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			},
 			func() {
-				settingRow(c, "存放方式", "复制占磁盘空间，图库没挂载时壁纸照样能用；软链接省空间，但图库没挂载时壁纸就显示不出来了。", func(ui.Element) {
+				settingRow(c, "存放方式", "复制占磁盘空间，图库未连接时仍可正常使用；软链接省空间，但图库未连接时这些壁纸无法显示。", func(ui.Element) {
 					ui.Segmented(c, &a.modeIdx, "复制", "软链接")
 				})
 			})
@@ -117,7 +117,7 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			})
 
-		group(c, "自动换壁纸", "应用开着时（关掉窗口后会在后台继续运行）按这个间隔自动换一批。自动运行不会删除原图，筛选只模拟；删除只在手动点「换一批壁纸」时发生。",
+		group(c, "自动换壁纸", "应用运行期间（关闭窗口后仍在后台运行）按此间隔自动更换一批。自动运行只模拟筛选、不删除原图；删除只在手动点击「换一批壁纸」时执行。",
 			func() {
 				note := ""
 				if next := a.nextAutoRun(); !next.IsZero() {
@@ -134,7 +134,7 @@ func (a *app) settingsPage(c *ui.Context) {
 
 		group(c, "系统", "",
 			func() {
-				settingRow(c, "刷新系统壁纸", "更换一批后重启 macOS 的壁纸服务。系统设置里用这个文件夹随机切换壁纸时，不刷新的话系统会一直轮换已经删掉的旧图。", func(l ui.Element) {
+				settingRow(c, "刷新系统壁纸", "更换一批后重启 macOS 的壁纸服务。系统设置使用该文件夹随机切换壁纸时，不刷新会继续轮换已删除的旧图。", func(l ui.Element) {
 					ui.Switch(c, &a.cfg.RefreshWallpaper).LabelledBy(l)
 				})
 			})
@@ -175,8 +175,8 @@ func (a *app) archiveGroup(c *ui.Context) {
 				})
 			},
 			func() {
-				wideRow(c, "跨挂载点硬链接", "可选，两项都留空则不换算。硬链接要求图片和链接在同一个挂载点：图库走 SMB 时建不了硬链接；"+
-					"同一份数据还有 NFS 挂载点的话，填这两项就在 NFS 下建真正的硬链接，Windows 也能读。采样和复制始终走图库里配置的路径。", func() {
+				wideRow(c, "跨挂载点硬链接", "可选，两项都留空则不换算。硬链接要求图片和链接在同一个挂载点：图库通过 SMB 挂载时无法创建硬链接；"+
+					"若同一份数据也有 NFS 挂载点，填写这两项即可在 NFS 下创建硬链接，Windows 也能读取。采样和复制始终使用图库里配置的路径。", func() {
 					ui.Column(c).Gap(10).Children(func() {
 						mountFlow(c, a.cfg.ArchiveSMBRoot, a.cfg.ArchiveNFSRoot)
 						a.pathInput(c, &a.cfg.ArchiveSMBRoot, "SMB 根路径", "选择图库所在的 SMB 挂载根路径")

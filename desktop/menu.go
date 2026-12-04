@@ -44,7 +44,7 @@ func setupMenu(a *app, win *mygo.Window) {
 			{Role: mygo.RoleQuit},
 		}},
 		// 「文件」菜单里只有「关闭窗口」⌘W：macOS 的 ⌘W 来自这一项，没有它按 ⌘W 什么都不会发生。
-		// 关闭走 win.OnClose，被 background.go 改成隐藏窗口（任务继续跑），⌘Q 才退出。
+		// 关闭窗口会触发 win.OnClose，由 background.go 改为隐藏窗口（任务继续运行），⌘Q 才退出。
 		{Role: mygo.RoleFileMenu},
 		{Role: mygo.RoleEditMenu},
 		{Label: "壁纸", Submenu: []*mygo.MenuItem{

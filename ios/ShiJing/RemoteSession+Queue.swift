@@ -105,7 +105,7 @@ extension RemoteSession {
     ///
     /// 「删除原图」不在这里补：不可撤销，要等用户在「待处理操作」里确认（confirmQueuedDelete）。
     /// 注意不能拿手机上的列表判断「那张还在不在这一批」：离线记下时已经把它从本地列表去掉了，
-    /// 所以先强制拉一份电脑上现在的列表——还在这一批的「不再选」照在线的做法走移出 + 加名单，
+    /// 所以先强制拉一份电脑上现在的列表——仍在当前批次的「不再选」按在线逻辑执行移出并加入名单，
     /// 已经换掉的就只按原图路径加进名单。「移出」直接调接口，电脑返回 409（已经不在这批）才算过期。
     func flushOfflineActions() async {
         guard !flushing, queued.contains(where: { $0.kind != .delete }), connection == .live else { return }
@@ -183,7 +183,7 @@ extension RemoteSession {
         }
         var msg = ""
         if applied == 0, expired > 0 {
-            msg = "\(expired) 项离线操作已经失效，那一批壁纸换掉了"
+            msg = "\(expired) 项离线操作已失效，对应批次的壁纸已更换"
         } else if applied > 0 {
             msg = expired > 0 ? "已处理 \(applied) 项离线操作，\(expired) 项已经失效" : "已处理 \(applied) 项离线操作"
         }

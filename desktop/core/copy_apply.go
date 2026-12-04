@@ -344,9 +344,9 @@ func validArchiveSubdir(name string) bool {
 func prepareOutputDirs(destDir string, keepNames map[string]bool, o CopyOptions, archiveOverride string, logf Logf) error {
 	if exists(destDir) {
 		if len(keepNames) > 0 {
-			logf("🔄 清理目标目录（原地保留 %d 张重合壁纸）...", len(keepNames))
+			logf("🔄 清理目标目录（原地保留 %d 张重合壁纸）…", len(keepNames))
 		} else {
-			logf("🔄 清空目标目录...")
+			logf("🔄 清空目标目录…")
 		}
 		if err := syncDestDir(destDir, keepNames); err != nil {
 			return fmt.Errorf("清空目标目录失败: %w", err)

@@ -18,7 +18,7 @@ func (a *app) remoteGroup(c *ui.Context) {
 			if a.cfg.RemoteEnabled {
 				switch port, errText := a.remote.status(); {
 				case errText != "":
-					note = "无法监听端口：" + errText + "。关掉再打开可以重试。"
+					note = "无法监听端口：" + errText + "。关闭后重新开启即可重试。"
 				case port > 0:
 					note = fmt.Sprintf("正在监听端口 %d", port)
 					if ips := cachedLocalIPs(); len(ips) > 0 {

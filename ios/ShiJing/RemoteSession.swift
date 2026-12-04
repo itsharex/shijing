@@ -127,13 +127,13 @@ final class RemoteSession {
         snapshotAt = snap.at
     }
 
-    /// 会话内部和图片缓存用的底层客户端。视图里发请求别直接拿它，走 `request`。
+    /// 会话内部和图片缓存用的底层客户端。视图层不要直接调用它，统一通过 `request` 发起请求。
     func client() throws -> APIClient {
         if hold != nil { throw OfflineHoldError() }
         return try APIClient(address: mac.address, token: store.token(for: macID))
     }
 
-    /// 视图层发请求统一走这里：网络层失败立刻转离线、令牌失效转未配对（`handleRequestError` 不弹提示的那半），
+    /// 视图层发请求统一通过此方法：网络层失败立刻转离线、令牌失效转未配对（`handleRequestError` 不弹提示的那半），
     /// 错误照样抛给调用方，由调用方决定显示在页面上还是弹 `actionError`。
     func request<T>(_ body: (APIClient) async throws -> T) async throws -> T {
         do {

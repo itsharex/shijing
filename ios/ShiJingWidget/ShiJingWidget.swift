@@ -192,7 +192,7 @@ enum TimelineMaker {
             snap = WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil)
             offlineSince = snap?.at
             if snap == nil {
-                problem = held ? "离线模式：手机上还没有缓存" : "连不上 \(mac.name)，Mac 可能睡着了或不在同一个网络"
+                problem = held ? "离线模式：手机上还没有缓存" : "无法连接 \(mac.name)，Mac 可能处于睡眠状态或不在同一网络"
             }
         }
 
@@ -393,7 +393,7 @@ enum WidgetCache {
     static let maxPx = 1000
 
     /// 清缓存：默认留 120 张，多了删最久没用的。
-    /// `keep` 传这一批壁纸的张数：缓存跟着这一批走，离线时整批都能轮。
+    /// `keep` 传这一批壁纸的张数：缓存容量与当前批次张数保持一致，离线时整批都能轮换。
     /// 在线时（`online`）顺手清掉 7 天没被轮到过的：换了档位、换了批次之后就再也用不上的那些。
     /// 离线时不动，免得把人不在电脑边时要用的缓存清空。
     static func prune(keep: Int = 120, activeKey: String? = nil, online: Bool = false) {

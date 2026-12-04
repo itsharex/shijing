@@ -9,7 +9,7 @@ struct DashboardView: View {
     @State private var confirmDelete = false
     /// 宽屏两栏的列表要自己让开左右安全区
     @State private var safe = EdgeInsets()
-    /// 正在看的大图（概览里的缩略图、小组件点进来的、以及幻灯片里点整理跳转过来的都走这里）。
+    /// 正在查看的大图（概览里的缩略图、小组件点进来的，以及幻灯片里点整理跳转过来的都通过这里打开）。
     /// 放在这一层而不是缩略图网格里：转屏时宽窄两种排版换来换去，网格会被重建，状态放在里面预览就被关掉了。
     @State private var previewing: Wallpaper?
     /// 点击横幅进入的幻灯片模式起点
@@ -530,7 +530,7 @@ struct DashboardView: View {
         }
     }
 
-    /// 「1 分 13 秒」这种说法（系统的时长格式跟着语言走，写死成中文更稳）。
+    /// 「1 分 13 秒」这种格式（系统的时长格式随系统语言变化，固定为中文更稳妥）。
     static func elapsedText(_ seconds: Double) -> String {
         let s = Int(seconds.rounded())
         switch s {

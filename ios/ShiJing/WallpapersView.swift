@@ -112,9 +112,9 @@ struct WallGrid: View {
             if let onOpen { onOpen(w) } else { previewing = w }
         } label: {
             // 格子尺寸只由 16:10 这个比例定，图片放在 overlay 里填满、超出裁掉。
-            // 以前把 aspectRatio(.fill) 直接挂在 WallImage 上，格子高矮跟着图片自身比例和
-            // 加载状态走：加载完的图和占位块不一样高，同一行里有的格子矮一截、有的图浮在网格外面
-            // （Duo 外屏概览上踩过）。
+            // 以前把 aspectRatio(.fill) 直接挂在 WallImage 上，格子高度随图片自身比例和
+            // 加载状态变化：加载完的图和占位块高度不一致，同一行里有的格子矮一截、有的图浮在网格外面
+            // （Duo 外屏概览实测出现过）。
             Color.clear
                 .aspectRatio(16 / 10, contentMode: .fit)
                 .overlay { WallImage(session: session, wall: w) }

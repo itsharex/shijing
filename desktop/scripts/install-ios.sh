@@ -44,7 +44,7 @@ fi
 
 # 最新发布的 tag（只看远端 vX.Y.Z，不推送任何东西）
 TAG=$(git ls-remote --tags --refs origin 'v*' 2>/dev/null | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-[[ -n "$TAG" ]] || { echo "拿不到远端的版本列表（没联网？），可以用 --current 装当前代码"; exit 1; }
+[[ -n "$TAG" ]] || { echo "无法获取远端版本列表（请检查网络连接），或使用 --current 安装当前代码"; exit 1; }
 git fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || git rev-parse -q --verify "refs/tags/$TAG" >/dev/null ||
 	{ echo "取不到 $TAG"; exit 1; }
 

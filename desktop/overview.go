@@ -350,7 +350,7 @@ func (a *app) statStrip(c *ui.Context) {
 		now := time.Now()
 		if h := a.buildConfig().AutoRunHours; h > 0 {
 			cell(2, "自动换", autoRunLabel(h), "下一次 "+formatNextAuto(a.nextAutoRun(), now), t.TextMuted,
-				"应用开着时按这个间隔自动换一批（不删原图），在「设置 › 自动换壁纸」里修改或关闭")
+				"应用运行期间按此间隔自动更换一批（不删除原图），可在「设置 › 自动换壁纸」里修改或关闭")
 		}
 
 		switch r := a.last; {

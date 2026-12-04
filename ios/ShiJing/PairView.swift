@@ -173,7 +173,7 @@ extension View {
     func iOSKeyboard(_ type: UIKeyboardType) -> some View { keyboardType(type) }
     func iOSOneTimeCode() -> some View { textContentType(.oneTimeCode) }
     func iOSInlineTitle() -> some View { navigationBarTitleDisplayMode(.inline) }
-    /// 搜索框一直显示在标题下面（默认会被滚走）；macOS 上没这个位置
+    /// 搜索框一直显示在标题下面（默认会随滚动隐藏）；macOS 上没这个位置
     func searchableAlways(text: Binding<String>, prompt: String) -> some View {
         searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
     }

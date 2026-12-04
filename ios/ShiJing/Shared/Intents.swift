@@ -58,7 +58,7 @@ struct RunWallpaperIntent: AppIntent {
     static let title: LocalizedStringResource = "换一批壁纸"
     static let description = IntentDescription("让 Mac 上的拾景换一批新壁纸。")
 
-    @Parameter(title: "删除不合格的原图", description: "电脑上打开了「删除不合格原图」时，这次是否真的删除；关着时只模拟筛选。", default: false)
+    @Parameter(title: "删除不合格的原图", description: "电脑上已开启「删除不合格原图」时，本次是否执行删除；关闭时只模拟筛选。", default: false)
     var deleteOriginals: Bool
 
     static var parameterSummary: some ParameterSummary {

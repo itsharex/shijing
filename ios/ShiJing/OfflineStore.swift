@@ -18,7 +18,7 @@ final class OfflineStore {
     }
 
     /// 记录页（运行日志、删除记录、不再选）的一份缓存，`at` 是同步的时间。
-    /// 壁纸和状态跟着每次推送走，记录只有连上时才有机会拿，所以单独存、单独标时间。
+    /// 壁纸和状态随每次推送更新，记录只在连接时获取，所以单独存储并记录同步时间。
     struct Cached<T: Codable>: Codable {
         var value: T
         var at: Date

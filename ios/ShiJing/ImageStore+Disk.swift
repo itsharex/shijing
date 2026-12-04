@@ -197,7 +197,7 @@ extension ImageStore {
 
     #if DEBUG
     /// 截图用（-demo -demoOffline）：把演示图写进磁盘缓存，
-    /// 验证「离线时从磁盘读图」这条路径真的能走通。
+    /// 验证「离线时从磁盘读图」链路能够正常工作。
     func seedDiskCache(macID: String, names: [String], hero: String?) {
         demo = false
         #if os(iOS) // NSImage 没有 jpegData，macOS 上的类型检查不用这段

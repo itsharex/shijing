@@ -101,10 +101,10 @@ func (a *app) view(c *ui.Context) {
 				}
 				a.pageH = col.LayoutBounds().H
 				if a.page != pageKeys && a.recording != "" {
-					a.stopRecording() // 录制到一半切走了
+					a.stopRecording() // 录制未完成时切换页面
 				}
 				if a.page != pageWalls && a.wallSelecting {
-					a.endWallSelection() // 选择到一半切走了
+					a.endWallSelection() // 选择未完成时切换页面
 				}
 				col.Children(func() {
 					switch a.page {

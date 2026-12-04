@@ -36,7 +36,7 @@ private struct TabActiveKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// 当前标签页（或分页子栏）是否处于可见状态，用于在切走后暂停后台轮询与横幅轮播。
+    /// 当前标签页（或分页子栏）是否处于可见状态，用于在离开该页后暂停后台轮询与横幅轮播。
     var isTabActive: Bool {
         get { self[TabActiveKey.self] }
         set { self[TabActiveKey.self] = newValue }

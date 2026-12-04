@@ -232,7 +232,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 
 	// 先遍历出所有含图片的目录（边遍历边上报找到了几个文件夹），再按遍历顺序逐个处理：
 	// 增量模式下各目录的 mtime 在后台并发计算（dirMtime 需 lstat 目录下每个文件，SMB 冷缓存时约 1ms/文件），
-	// 算好一个就判断一个，没变化的直接跳过，有变化的立刻检查——进度和日志随之往前走。
+	// 算好一个就判断一个，没变化的直接跳过，有变化的立刻检查——进度和日志随之实时推进。
 	type found struct {
 		source string
 		dirImages

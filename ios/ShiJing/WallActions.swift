@@ -10,7 +10,7 @@ enum WallAction {
     static let delete = "删除图库里的原图…"
     static let save = "存到相册"
     static let saveHint = "存的是图库里的原图，不是手机上的预览图。离线时用手机上存过的那份。"
-    static let removeHint = "只删壁纸文件夹里的这一份，图库里的原图不动。"
+    static let removeHint = "只删除壁纸文件夹里的这一份，图库里的原图保留。"
     static let excludeHint = "以后采样不会再选这张原图，可以在电脑上的「图库」页恢复。"
 }
 
@@ -280,7 +280,7 @@ struct ShareOriginalButton: View {
 }
 
 /// 直接在最上层视图上弹出系统分享面板。用 SwiftUI 的 .sheet 包一层的话，面板得等 sheet 自己推上来才出现、
-/// 收起时又跟着 sheet 一起走，两段动画叠着看很生涩。
+/// 收起时又随 sheet 一起退场，两段动画叠着看很生涩。
 @MainActor
 enum SharePresenter {
     /// `anchor`：分享按钮在屏幕上的位置（全局坐标，和窗口原点一致）。iOS 18 及更早的 iPad、
