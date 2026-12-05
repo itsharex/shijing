@@ -35,6 +35,9 @@ struct RemoteState: Codable, Equatable {
     var dest: String
     var sampleCount: Int
     var libraryDirs: Int
+    /// 整库轮换进度（仅开启「优先选未更换过的」时有值；旧版桌面端没有）
+    var rotated: Int? = nil
+    var candidates: Int? = nil
     /// 手机上能改的几项设置（第 3 期；旧版桌面端没有，界面上就只读）
     var settings: RemoteSettings?
     /// 最近一次可以撤销的移出（壁纸文件名）
@@ -55,6 +58,13 @@ struct RemoteState: Codable, Equatable {
     var profiles: [ConfigProfile]?
 
     var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+
+    /// 整库轮换进度文案（如「15,034 / 28,305 张（53%）」）。
+    static func rotationText(rotated: Int?, candidates: Int?) -> String? {
+        guard let r = rotated, let c = candidates, r > 0, c > 0 else { return nil }
+        let pct = Int((Double(r) / Double(c) * 100).rounded())
+        return "\(r.formatted()) / \(c.formatted()) 张（\(pct)%）"
+    }
 }
 
 /// 一套配置方案（场景预设；desktop/remotesnap.go 的 remoteProfile）。

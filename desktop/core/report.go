@@ -126,8 +126,9 @@ type CopyResult struct {
 	Copied         int // 成功复制/链接到目标目录的数量
 	Failed         int // 失败的数量
 	Archived       int // 成功创建归档链接的数量
-	LeafFolders    int
-	CoveredFolders int // 平衡采样覆盖到的叶子文件夹数
+	LeafFolders      int
+	CoveredFolders   int // 平衡采样覆盖到的叶子文件夹数
+	ExhaustedFolders int `json:",omitempty"` // 优先未更换时，本轮已全部轮换完而被跳过的叶子文件夹数
 	// PrevSelected 是上一轮选中的张数，0 表示没有上一轮可比（第一次运行、换了壁纸文件夹）；
 	// Repeated 是这一轮里上一轮也选中过的张数。
 	PrevSelected int  `json:",omitempty"`

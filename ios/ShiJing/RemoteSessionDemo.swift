@@ -27,8 +27,9 @@ extension RemoteSession {
             deleteNote: "此操作会删除图库中的不合格原图：会检查「筛选 + 采样」中的 2 个目录，删除竖屏、正方形和低于 3840×2160 的图片，不可撤销。",
             last: running ? nil : LastRun(at: now - 3600, status: "ok", error: nil, selected: 300, copied: 300, failed: 0,
                                          elapsed: 73, brief: "重合 4% · 删 3 张",
-                                         detail: "和上一轮相比：新更换 288 张，重复 12 张（重合率 4%）\n筛选删除 3 张\n覆盖 300 / 415 个文件夹"),
-            nextAuto: now + 6 * 3600, wallpapers: 300, wallsRev: "demo", dest: "~/Pictures/Wallpapers0", sampleCount: 300, libraryDirs: 3)
+                                         detail: "和上一轮相比：新更换 288 张，重复 12 张（重合率 4%）\n筛选删除 3 张\n覆盖 300 / 415 个文件夹（另有 42 个本轮已轮完）\n整库轮换进度：15,034 / 28,305 张（53%）"),
+            nextAuto: now + 6 * 3600, wallpapers: 300, wallsRev: "demo", dest: "~/Pictures/Wallpapers0", sampleCount: 300, libraryDirs: 3,
+            rotated: 15034, candidates: 28305)
         s.state?.settings = RemoteSettings(
             sampleCount: 300, autoRunHours: 6, autoOptions: [0, 6, 12, 24, 168],
             deleteDuringFilter: true, preferUnseen: true, refreshWallpaper: true,

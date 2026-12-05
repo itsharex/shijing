@@ -396,7 +396,8 @@ func buildFilterSet(sources, filterSources []string, logf Logf) map[string]bool 
 }
 
 // selectFromPool 结合轮换历史和平衡模式从候选池选出 sampleSize 张图。
-func selectFromPool(pool imagePool, sampleSize int, o CopyOptions, r *rand.Rand, logf Logf) (selected []sourceImage, history map[string]bool, newCycle bool) {
+// exhaustedFolders 记录优先未更换且未开启新一轮时，本轮已全部轮换完而被跳过的叶子文件夹数。
+func selectFromPool(pool imagePool, sampleSize int, o CopyOptions, r *rand.Rand, logf Logf) (selected []sourceImage, history map[string]bool, newCycle bool, exhaustedFolders int) {
 	primary := pool
 	var fallback imagePool
 	if o.PreferUnseen && o.HistoryFile != "" {
@@ -404,6 +405,7 @@ func selectFromPool(pool imagePool, sampleSize int, o CopyOptions, r *rand.Rand,
 		unseen := pool.subset(func(img sourceImage) bool { return !history[img.path] })
 		if len(unseen.all) >= sampleSize {
 			primary = unseen
+			exhaustedFolders = max(0, len(pool.grouped)-len(unseen.grouped))
 		} else {
 			newCycle = len(history) > 0
 			if newCycle {
@@ -417,11 +419,11 @@ func selectFromPool(pool imagePool, sampleSize int, o CopyOptions, r *rand.Rand,
 	if need := sampleSize - len(selected); need > 0 && len(fallback.all) > 0 {
 		selected = append(selected, fallback.sample(need, o.BalanceFirst, r)...)
 	}
-	return selected, history, newCycle
+	return selected, history, newCycle, exhaustedFolders
 }
 
 // reportBalanceCoverage 统计并输出平衡模式下的叶子文件夹覆盖率。
-func reportBalanceCoverage(pool imagePool, selected []sourceImage, sampleSize int, logf Logf) int {
+func reportBalanceCoverage(pool imagePool, selected []sourceImage, sampleSize, exhaustedFolders int, logf Logf) int {
 	leafCount := len(pool.grouped)
 	logf("⚖️ 平衡采样：%d 个叶子文件夹，共 %d 张符合条件的图片", leafCount, len(pool.all))
 	if sampleSize < leafCount {
@@ -438,7 +440,11 @@ func reportBalanceCoverage(pool imagePool, selected []sourceImage, sampleSize in
 	if leafCount > 0 {
 		coverage = float64(len(covered)) / float64(leafCount) * 100
 	}
-	logf("📊 叶子文件夹覆盖率: %d/%d (%.1f%%)", len(covered), leafCount, coverage)
+	if exhaustedFolders > 0 {
+		logf("📊 叶子文件夹覆盖率: %d/%d (%.1f%%，另有 %d 个本轮已全部轮换)", len(covered), leafCount, coverage, exhaustedFolders)
+	} else {
+		logf("📊 叶子文件夹覆盖率: %d/%d (%.1f%%)", len(covered), leafCount, coverage)
+	}
 	return len(covered)
 }
 
@@ -517,15 +523,16 @@ func CopySamples(o CopyOptions, rep Reporter, r *rand.Rand) (CopyResult, error) 
 	sampleSize := min(o.Num, len(pool.all))
 	logf("🎯 随机选择 %d 张图片", sampleSize)
 
-	selected, history, newCycle := selectFromPool(pool, sampleSize, o, r, logf)
+	selected, history, newCycle, exhaustedFolders := selectFromPool(pool, sampleSize, o, r, logf)
 	res.NewCycle = newCycle
+	res.ExhaustedFolders = exhaustedFolders
 	res.Selected = len(selected)
 	if len(selected) == 0 {
 		logf("⚠️ 未能选出任何可用图片，保留现有壁纸目录不变")
 		return res, ErrNoImages
 	}
 	if o.BalanceFirst {
-		res.CoveredFolders = reportBalanceCoverage(pool, selected, sampleSize, logf)
+		res.CoveredFolders = reportBalanceCoverage(pool, selected, sampleSize, exhaustedFolders, logf)
 	}
 
 	// 清空/同步壁纸目录之前是最后一个未改动任何文件的检查点

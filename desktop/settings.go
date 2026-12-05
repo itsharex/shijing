@@ -49,9 +49,10 @@ func (a *app) settingsPage(c *ui.Context) {
 				})
 			},
 			func() {
-				settingRow(c, "平衡采样", "优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。", func(l ui.Element) {
-					ui.Switch(c, &a.cfg.BalanceFirst).LabelledBy(l)
-				})
+				settingRow(c, "平衡采样",
+					"优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。\n同时开启「优先选未更换过的」时，本轮已全部轮换过的文件夹会先跳过，待整库轮完后再从头计入。", func(l ui.Element) {
+						ui.Switch(c, &a.cfg.BalanceFirst).LabelledBy(l)
+					})
 			},
 			func() {
 				note := ""

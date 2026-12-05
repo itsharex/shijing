@@ -87,6 +87,9 @@ struct StatusSection: View {
             LabeledContent("现在有", value: "\(slice.wallpapers) 张")
             LabeledContent("每次换", value: "\(slice.sampleCount) 张")
             LabeledContent("图库目录", value: "\(slice.libraryDirs) 个")
+            if let rot = slice.rotationText {
+                LabeledContent("整库轮换", value: rot)
+            }
             if let next = slice.nextAutoDate {
                 LabeledContent("下次自动换") {
                     Text(next, format: .dateTime.month().day().hour().minute())

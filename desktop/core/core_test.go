@@ -702,16 +702,16 @@ func TestPreferUnseenRotatesWholeLibrary(t *testing.T) {
 		}
 		return sum.Copy
 	}
-	// 8 张、每次 3 张：前两轮 6 张互不重复
-	if c := run(); c.Rotated != 3 || c.NewCycle {
+	// 8 张、每次 3 张：前两轮 6 张互不重复；第二轮时第一轮选过的 3 个文件夹已轮完
+	if c := run(); c.Rotated != 3 || c.NewCycle || c.ExhaustedFolders != 0 {
 		t.Errorf("第一轮: %+v", c)
 	}
-	if c := run(); c.Repeated != 0 || c.Rotated != 6 {
-		t.Errorf("第二轮应全是没换上过的: %+v", c)
+	if c := run(); c.Repeated != 0 || c.Rotated != 6 || c.ExhaustedFolders != 3 {
+		t.Errorf("第二轮应全是没换上过的且记下 3 个已轮完文件夹: %+v", c)
 	}
-	// 第三轮只剩 2 张没换上过：全选上，再补 1 张，开始新一轮
+	// 第三轮只剩 2 张没换上过：全选上，再补 1 张，开始新一轮（ExhaustedFolders 归零）
 	c := run()
-	if !c.NewCycle || c.Selected != 3 || c.Rotated != 3 {
+	if !c.NewCycle || c.Selected != 3 || c.Rotated != 3 || c.ExhaustedFolders != 0 {
 		t.Errorf("第三轮应开始新一轮: %+v", c)
 	}
 	if len(seen) != 8 {

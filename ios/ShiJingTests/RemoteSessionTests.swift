@@ -222,5 +222,13 @@ final class RemoteSessionTests: XCTestCase {
         XCTAssertEqual(DashboardView.elapsedText(120), "2 分钟")
         XCTAssertEqual(DashboardView.elapsedText(73), "1 分 13 秒")
         XCTAssertEqual(DashboardView.elapsedText(3900), "1 小时 5 分")
+
+        // 整库轮换进度透传到概览与设置切片并格式化
+        let session = makeSession()
+        session.state = TestFixtures.makeState(rotated: 15034, candidates: 28305)
+        XCTAssertEqual(session.dashboardSlice?.rotationText, "15,034 / 28,305 张（53%）")
+        XCTAssertEqual(session.settingsSlice?.rotationText, "15,034 / 28,305 张（53%）")
+        XCTAssertNil(RemoteState.rotationText(rotated: 0, candidates: 28305))
+        XCTAssertNil(RemoteState.rotationText(rotated: nil, candidates: nil))
     }
 }

@@ -175,6 +175,9 @@ type remoteState struct {
 	Dest       string      `json:"dest"`
 	Sample     int         `json:"sample_count"`
 	Library    int         `json:"library_dirs"`
+	// 整库轮换进度（仅开启「优先选未更换过的」且有成功运行记录时有值）
+	Rotated    int `json:"rotated,omitempty"`
+	Candidates int `json:"candidates,omitempty"`
 	// 常用设置与记录统计（remoteextra.go）
 	Settings *remoteSettings `json:"settings,omitempty"`  // 手机上能改的几项设置
 	UndoName string          `json:"undo_name,omitempty"` // 最近一次可以撤销的移出
@@ -256,6 +259,10 @@ func (a *app) remoteSnapshot() remoteState {
 		ActiveProfile:         a.cfg.ActiveProfile,
 		ActiveProfileModified: a.cfg.ActiveProfileModified(),
 		Profiles:              a.remoteProfiles(),
+	}
+	if a.cfg.PreferUnseen && a.lastGood != nil && a.lastGood.Copy.Rotated > 0 && a.lastGood.Copy.Candidates > 0 {
+		s.Rotated = a.lastGood.Copy.Rotated
+		s.Candidates = a.lastGood.Copy.Candidates
 	}
 	if s.WillDelete {
 		s.DeleteNote = a.deleteNotice()

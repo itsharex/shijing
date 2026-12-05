@@ -232,7 +232,7 @@ struct SettingsPage: View {
         )
         if let set = state.settings {
             outputSection(set, state, disabled)
-            samplingSection(set, disabled)
+            samplingSection(set, state, disabled)
             if set.minPresets != nil, set.minWidth != nil, set.minHeight != nil {
                 resolutionSection(set, disabled: disabled)
             }
@@ -286,7 +286,7 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder
-    private func samplingSection(_ set: RemoteSettings, _ disabled: Bool) -> some View {
+    private func samplingSection(_ set: RemoteSettings, _ state: RemoteSession.SettingsSlice, _ disabled: Bool) -> some View {
         Section {
             Stepper(value: Binding(
                 get: { draftCount ?? set.sampleCount },
@@ -300,7 +300,11 @@ struct SettingsPage: View {
             }
             toggle("优先选未更换过的", set.preferUnseen, key: "prefer_unseen", disabled: disabled)
         } header: {
-            HelpHeader("采样", "平衡采样：优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。\n优先选未更换过的：本轮尚未更换过的图片优先入选，整个图库都更换过一遍后再从头开始。")
+            HelpHeader("采样", "平衡采样：优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。同时开启「优先选未更换过的」时，本轮已全部轮换过的文件夹会先跳过，待整库轮完后再从头计入。\n优先选未更换过的：本轮尚未更换过的图片优先入选，整个图库都更换过一遍后再从头开始。")
+        } footer: {
+            if set.preferUnseen, let rot = state.rotationText {
+                Text("本轮整库轮换进度：\(rot)")
+            }
         }
     }
 

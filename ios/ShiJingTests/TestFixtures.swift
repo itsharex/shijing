@@ -37,6 +37,8 @@ enum TestFixtures {
         pending: Int? = 0,
         excluded: Int? = 0,
         wallpapers: Int = 3,
+        rotated: Int? = nil,
+        candidates: Int? = nil,
         last: LastRun? = nil,
         profiles: [ConfigProfile]? = nil
     ) -> RemoteState {
@@ -68,6 +70,8 @@ enum TestFixtures {
             dest: "~/Pictures/Wallpapers0",
             sampleCount: 300,
             libraryDirs: 2,
+            rotated: rotated,
+            candidates: candidates,
             settings: RemoteSettings(
                 sampleCount: 300,
                 autoRunHours: 0,

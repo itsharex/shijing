@@ -21,6 +21,8 @@ final class RemoteSession {
         var dest: String
         var sampleCount: Int
         var libraryDirs: Int
+        var rotated: Int?
+        var candidates: Int?
         var nextAuto: Double?
         var willDelete: Bool
         var settings: RemoteSettings?
@@ -31,6 +33,7 @@ final class RemoteSession {
         var profiles: [ConfigProfile]?
 
         var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+        var rotationText: String? { RemoteState.rotationText(rotated: rotated, candidates: candidates) }
 
         init(_ s: RemoteState) {
             version = s.version
@@ -38,6 +41,8 @@ final class RemoteSession {
             dest = s.dest
             sampleCount = s.sampleCount
             libraryDirs = s.libraryDirs
+            rotated = s.rotated
+            candidates = s.candidates
             nextAuto = s.nextAuto
             willDelete = s.willDelete
             settings = s.settings
@@ -65,12 +70,15 @@ final class RemoteSession {
         var dest: String
         var sampleCount: Int
         var libraryDirs: Int
+        var rotated: Int?
+        var candidates: Int?
         var minPresets: [ResolutionPreset]?
         var activeProfile: String?
         var activeProfileModified: Bool?
         var profiles: [ConfigProfile]?
 
         var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+        var rotationText: String? { RemoteState.rotationText(rotated: rotated, candidates: candidates) }
 
         init(_ s: RemoteState) {
             eyebrow = s.eyebrow
@@ -86,6 +94,8 @@ final class RemoteSession {
             dest = s.dest
             sampleCount = s.settings?.sampleCount ?? s.sampleCount
             libraryDirs = s.libraryDirs
+            rotated = s.rotated
+            candidates = s.candidates
             minPresets = s.settings?.minPresets
             activeProfile = s.activeProfile
             activeProfileModified = s.activeProfileModified

@@ -1118,3 +1118,37 @@ func TestCollapsedSidebarHeaderUnoccluded(t *testing.T) {
 		}
 	}
 }
+
+func TestResultDetailIncludesExhaustedFoldersAndRotation(t *testing.T) {
+	f, _ := newFakeApp(t)
+	f.cfg.BalanceFirst = true
+	f.cfg.PreferUnseen = true
+	f.last = &runResult{
+		at: time.Now(),
+		sum: core.Summary{
+			Copy: core.CopyResult{
+				Selected:         400,
+				Copied:           400,
+				LeafFolders:      495,
+				CoveredFolders:   390,
+				ExhaustedFolders: 105,
+				Rotated:          15034,
+				Candidates:       28305,
+			},
+			Elapsed: 46 * time.Second,
+		},
+	}
+	f.lastGood = &f.last.sum
+
+	detail := f.resultDetail()
+	if !strings.Contains(detail, "覆盖 390 / 495 个文件夹（另有 105 个本轮已轮完）") {
+		t.Fatalf("明细缺少已轮完文件夹说明:\n%s", detail)
+	}
+	if !strings.Contains(detail, "整库轮换进度：15,034 / 28,305 张（53%）") {
+		t.Fatalf("明细缺少整库轮换进度:\n%s", detail)
+	}
+	snap := f.remoteSnapshot()
+	if snap.Rotated != 15034 || snap.Candidates != 28305 {
+		t.Fatalf("远程快照应透传整库轮换进度: rotated=%d candidates=%d", snap.Rotated, snap.Candidates)
+	}
+}

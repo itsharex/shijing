@@ -58,13 +58,44 @@ func (a *app) resultDetail() string {
 		}
 	}
 	if s.Copy.LeafFolders > 0 && a.cfg.BalanceFirst {
-		parts = append(parts, fmt.Sprintf("覆盖 %d / %d 个文件夹", s.Copy.CoveredFolders, s.Copy.LeafFolders))
+		line := fmt.Sprintf("覆盖 %d / %d 个文件夹", s.Copy.CoveredFolders, s.Copy.LeafFolders)
+		if s.Copy.ExhaustedFolders > 0 {
+			line += fmt.Sprintf("（另有 %d 个本轮已轮完）", s.Copy.ExhaustedFolders)
+		}
+		parts = append(parts, line)
+	}
+	if a.cfg.PreferUnseen && s.Copy.Rotated > 0 && s.Copy.Candidates > 0 {
+		pct := float64(s.Copy.Rotated) / float64(s.Copy.Candidates) * 100
+		line := fmt.Sprintf("整库轮换进度：%s / %s 张（%.0f%%）", commaInt(s.Copy.Rotated), commaInt(s.Copy.Candidates), pct)
+		if s.Copy.NewCycle {
+			line = fmt.Sprintf("整库轮换进度：%s / %s 张（%.0f%%，已开启新一轮）", commaInt(s.Copy.Rotated), commaInt(s.Copy.Candidates), pct)
+		}
+		parts = append(parts, line)
 	}
 	if a.cfg.ArchiveEnabled {
 		parts = append(parts, fmt.Sprintf("归档 %d 张", s.Copy.Archived))
 	}
 	parts = append(parts, fmt.Sprintf("%s 完成，用时 %.0f 秒", formatShortTime(a.last.at, time.Now()), s.Elapsed.Seconds()))
 	return strings.Join(parts, "\n")
+}
+
+// commaInt 给非负整数加千分位逗号（如 15034 → "15,034"），用于明细里精确展示整库轮换进度。
+func commaInt(n int) string {
+	s := fmt.Sprintf("%d", n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem == 0 {
+		rem = 3
+	}
+	b.WriteString(s[:rem])
+	for i := rem; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }
 
 // overlapPercent 是这一轮选中的图片里上一轮也选中过的比例；有重复但不到 1% 时不显示成 0%。
