@@ -62,15 +62,20 @@ func (a *app) view(c *ui.Context) {
 		ui.Box(c).Fill().Background(pageBg(t)).Children(func() {
 			a.topBackdrop(c, t)
 			const topDrag = float32(60)
-			sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
-			a.viewH, a.viewW = sc.LayoutBounds().H-topDrag, sc.LayoutBounds().W
-			sc.Children(func() {
-				col := ui.Column(c).Padding(topDrag, 36, 32, 36).Gap(22)
-				a.pageColumn(c, col)
+			// 滚动容器同样用 Absolute() 叠在 topBackdrop 之上：MyGo 中所有 Absolute 子元素都在普通流之上绘制，
+			// 若 sc 不用 Absolute 包裹，Height(112) 的 topBackdrop 会盖在页面顶部标题之上。
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Children(func() {
+				sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
+				a.viewH, a.viewW = sc.LayoutBounds().H-topDrag, sc.LayoutBounds().W
+				sc.Children(func() {
+					col := ui.Column(c).Padding(topDrag+6, 36, 32, 36).Gap(22)
+					a.pageColumn(c, col)
+				})
+				// 顶部悬浮导航底边在 y=50，软渐隐覆盖 y=0..60（高出胶囊 10pt），未滚动时不压到 y=66 起步的页面标题
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).PassThrough().
+					Material(glass.ScrollEdge{Background: pageBg(t)})
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
 			})
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag + 12).PassThrough().
-				Material(glass.ScrollEdge{Background: pageBg(t)})
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
 			a.floatingTopNav(c)
 		})
 	} else if glassSide {
@@ -89,10 +94,10 @@ func (a *app) view(c *ui.Context) {
 				sc := ui.Scroll(c).Fill().ScrollbarInsets(topDrag, 0, 0)
 				a.viewH, a.viewW = sc.LayoutBounds().H-topDrag, sc.LayoutBounds().W
 				sc.Children(func() {
-					col := ui.Column(c).Padding(topDrag, 36, 32, 36).Gap(22)
+					col := ui.Column(c).Padding(topDrag+6, 36, 32, 36).Gap(22)
 					a.pageColumn(c, col)
 				})
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag + 10).PassThrough().
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag + 4).PassThrough().
 					Material(glass.ScrollEdge{Background: pageBg(t)})
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(topDrag).DragWindow()
 			})
@@ -184,7 +189,7 @@ func (a *app) sidebarBackdrop(c *ui.Context, t *ui.Theme) {
 	bg := pageBg(t)
 	bandW := float32(sidebarWidth + sidebarInset*2 + 96)
 	blurBmp := a.walls.shownHeroBlur()
-	ui.Box(c).Absolute().Top(0).Left(0).Bottom(0).Width(bandW).Clip().Children(func() {
+	ui.Box(c).Absolute().Top(0).Left(0).Bottom(0).Width(bandW).Clip().PassThrough().Children(func() {
 		if blurBmp != nil {
 			alpha := float32(0.32)
 			if t.Dark {
@@ -285,7 +290,7 @@ func (a *app) toggleSidebar() {
 func (a *app) topBackdrop(c *ui.Context, t *ui.Theme) {
 	bg := pageBg(t)
 	blurBmp := a.walls.shownHeroBlur()
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(112).Clip().Children(func() {
+	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(112).Clip().PassThrough().Children(func() {
 		if blurBmp != nil {
 			alpha := float32(0.24)
 			if t.Dark {

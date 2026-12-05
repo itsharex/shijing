@@ -210,13 +210,28 @@ struct WindowMetrics: UIViewRepresentable {
     final class Probe: UIView {
         var onChange: ((UIEdgeInsets, CGSize) -> Void)?
         private var delayedWork: DispatchWorkItem?
+        private var activeObserver: NSObjectProtocol?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window == nil {
                 delayedWork?.cancel()
                 delayedWork = nil
+                if let activeObserver {
+                    NotificationCenter.default.removeObserver(activeObserver)
+                    self.activeObserver = nil
+                }
             } else {
+                if activeObserver == nil {
+                    // 锁屏解锁回到前台后主动复读一次窗口尺寸与安全区，避免锁屏方向不同造成残留旧尺寸
+                    activeObserver = NotificationCenter.default.addObserver(
+                        forName: UIApplication.didBecomeActiveNotification,
+                        object: nil,
+                        queue: .main
+                    ) { [weak self] _ in
+                        self?.report()
+                    }
+                }
                 report()
             }
         }
@@ -225,6 +240,9 @@ struct WindowMetrics: UIViewRepresentable {
 
         deinit {
             delayedWork?.cancel()
+            if let activeObserver {
+                NotificationCenter.default.removeObserver(activeObserver)
+            }
         }
 
         /// 在下一轮主线程循环里再读窗口：布局进行中读到的可能还是转屏前的大小和安全区。

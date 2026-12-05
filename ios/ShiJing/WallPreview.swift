@@ -270,8 +270,15 @@ private struct PreviewCanvas: View {
     @State private var pinching = false
     @State private var panStart: CGSize?
     @State private var flipped = false
+    @State private var dismissed = false
+    @State private var canvasSize: CGSize = .zero
+    /// 系统打断手势（锁屏、下拉通知/控制中心、切后台）时 SwiftUI 不会调用 `.onEnded`，
+    /// 但一定会把 `@GestureState` 复位为 false，借此检测并恢复被中断的拖动/缩放。
+    @GestureState private var isDragging = false
+    @GestureState private var isPinching = false
     /// 后台预模糊好的低分辨率氛围背景图，避免手势帧上实时执行全屏 `.blur(radius: 40)`
     @State private var backdrop: PlatformImage?
+    @Environment(\.scenePhase) private var scenePhase
 
     private static let pageGap: CGFloat = 16
     private static let dismissDistance: CGFloat = 120
@@ -310,6 +317,7 @@ private struct PreviewCanvas: View {
                 if $0 != screenMidX { screenMidX = $0 }
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                if $0 != canvasSize { canvasSize = $0 }
                 if $0 != screenSize { screenSize = $0 }
             }
             .onGeometryChange(for: CGRect.self) { proxy in
@@ -358,6 +366,23 @@ private struct PreviewCanvas: View {
             resetZoom()
             flipped = false
         }
+        .onChange(of: isDragging) { was, active in
+            // 正常松手时 `.onEnded` 已把 axis 清为 nil；若仍非 nil 说明手势被系统取消（锁屏、下拉系统栏等）
+            if was, !active, axis != nil {
+                cancelInFlightGestures(animated: true)
+            }
+        }
+        .onChange(of: isPinching) { was, active in
+            if was, !active, pinching {
+                cancelInFlightGestures(animated: true)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 锁屏 / 进后台或刚解锁回前台时立刻清理残留的拖动/缩放/下拉关闭态，避免解锁后卡在半缩偏移画面且隐藏顶底栏
+            if phase != .active || axis != nil || dismissing || dragY != 0 || pinching {
+                cancelInFlightGestures(animated: false)
+            }
+        }
         .task(id: current) {
             let name = current
             let store = ImageStore.shared
@@ -386,6 +411,7 @@ private struct PreviewCanvas: View {
         if let i = index {
             let slots: [Int] = n == 1 ? [0] : n == 2 ? [0, dragX <= 0 ? 1 : -1] : [-1, 0, 1]
             let pages = slots.map { PageSlot(d: $0, w: walls[(i + $0 + n) % n]) }
+            let hideNeighbors = dismissing || dragY > 0
             ZStack {
                 ForEach(pages) { p in
                     let d = p.d
@@ -395,6 +421,7 @@ private struct PreviewCanvas: View {
                                 scale: d == 0 ? scale : 1,
                                 offset: d == 0 ? offset : .zero)
                         .offset(x: CGFloat(d) * (size.width + Self.pageGap) + dragX)
+                        .opacity(d == 0 || !hideNeighbors ? 1 : 0)
                 }
             }
         }
@@ -436,8 +463,37 @@ private struct PreviewCanvas: View {
         if dismissing != isDismiss { dismissing = isDismiss }
     }
 
+    private func cancelInFlightGestures(animated: Bool) {
+        guard !dismissed else { return }
+        let needsReset = axis != nil || dismissing || dragX != 0 || dragY != 0 || pinching || panStart != nil
+        guard needsReset else { return }
+        setAxis(nil)
+        pinching = false
+        panStart = nil
+        let reset = {
+            dragX = 0
+            dragY = 0
+            if scale < 1.05 {
+                resetZoom()
+            } else {
+                scale = min(scale, Self.maxScale)
+                offset = canvasSize == .zero ? .zero : clamped(offset, canvasSize)
+                baseScale = scale
+                baseOffset = offset
+            }
+        }
+        if animated {
+            withAnimation(.spring(duration: 0.28)) { reset() }
+        } else {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { reset() }
+        }
+    }
+
     private func dragGesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 8)
+            .updating($isDragging) { _, active, _ in active = true }
             .onChanged { v in
                 let t = v.translation
                 if axis == nil {
@@ -480,6 +536,7 @@ private struct PreviewCanvas: View {
                     finishPage(v, size)
                 case .dismiss:
                     if v.translation.height > Self.dismissDistance || v.predictedEndTranslation.height > Self.dismissDistance * 3 {
+                        dismissed = true
                         setAxis(.dismiss)
                         onDismiss()
                     } else {
@@ -539,6 +596,7 @@ private struct PreviewCanvas: View {
 
     private func magnifyGesture(_ size: CGSize) -> some Gesture {
         MagnifyGesture()
+            .updating($isPinching) { _, active, _ in active = true }
             .onChanged { v in
                 if !pinching {
                     pinching = true
