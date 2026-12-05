@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1057,5 +1058,63 @@ func TestPreviewSampleOnlyCannotDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(src2); err != nil {
 		t.Fatalf("A 不应删除原图: %v", err)
+	}
+}
+
+// TestCollapsedSidebarHeaderUnoccluded 验证收起侧边栏后顶部延伸背景与 ScrollEdge 不会盖住页面标题文字。
+func TestCollapsedSidebarHeaderUnoccluded(t *testing.T) {
+	f, tt := newFakeApp(t)
+	tt.SetSize(1100, 720)
+	tt.SetScale(2)
+	tt.SetTitleBar(ui.TitleBar{Height: 38})
+
+	img := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	for y := range 40 {
+		for x := range 64 {
+			img.SetRGBA(x, y, color.RGBA{R: 230, G: 215, B: 205, A: 255})
+		}
+	}
+	bmp := ui.NewBitmap(img)
+	f.walls = wallpapers{
+		dir:      core.ExpandUser(f.cfg.DestDir),
+		hero:     bmp,
+		heroBlur: bmp,
+		heroPath: "/w/a.jpg",
+		thumbs:   map[string]*ui.Bitmap{"/w/a.jpg": bmp},
+		all:      []string{"/w/a.jpg"},
+	}
+	f.wallsLoadedGen = f.wallsGen
+	f.sidebarCollapsed = true
+
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		tt.Frame()
+		tt.Frame()
+		r, ok := tt.Find("概览")
+		if !ok {
+			t.Fatalf("dark=%v: 找不到「概览」标题", dark)
+		}
+		out := tt.Image()
+		x0, y0 := int(r.X*2), int(r.Y*2)
+		x1, y1 := int((r.X+r.W)*2), int((r.Y+r.H)*2)
+		minLum, maxLum := 255, 0
+		for y := max(0, y0); y < min(out.Bounds().Dy(), y1); y++ {
+			for x := max(0, x0); x < min(out.Bounds().Dx(), x1); x++ {
+				c := out.RGBAAt(x, y)
+				lum := (int(c.R)*299 + int(c.G)*587 + int(c.B)*114) / 1000
+				if lum < minLum {
+					minLum = lum
+				}
+				if lum > maxLum {
+					maxLum = lum
+				}
+			}
+		}
+		if !dark && minLum > 80 {
+			t.Fatalf("浅色模式收起侧边栏后「概览」最暗亮度=%d，疑似被顶部背景或渐隐层遮挡", minLum)
+		}
+		if dark && maxLum < 180 {
+			t.Fatalf("深色模式收起侧边栏后「概览」最亮亮度=%d，疑似被顶部背景或渐隐层遮挡", maxLum)
+		}
 	}
 }

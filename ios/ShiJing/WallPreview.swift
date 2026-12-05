@@ -383,6 +383,16 @@ private struct PreviewCanvas: View {
                 cancelInFlightGestures(animated: false)
             }
         }
+        // `.fullScreenCover` 内部的 `@Environment(\.scenePhase)` 在部分 iOS 版本上可能滞后或漏报，
+        // 同时监听 UIKit 生命周期通知确保锁屏、拉下系统栏与解锁回前台一定及时复位。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            cancelInFlightGestures(animated: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if axis != nil || dismissing || dragX != 0 || dragY != 0 || pinching {
+                cancelInFlightGestures(animated: false)
+            }
+        }
         .task(id: current) {
             let name = current
             let store = ImageStore.shared
@@ -491,10 +501,16 @@ private struct PreviewCanvas: View {
         }
     }
 
+    private var appIsActive: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
     private func dragGesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { v in
+                // 锁屏/解锁过渡态或系统浮层接管期间忽略残余触摸，防止误入下拉关闭态
+                guard appIsActive else { return }
                 let t = v.translation
                 if axis == nil {
                     if zoomed || pinching {
@@ -598,6 +614,7 @@ private struct PreviewCanvas: View {
         MagnifyGesture()
             .updating($isPinching) { _, active, _ in active = true }
             .onChanged { v in
+                guard appIsActive else { return }
                 if !pinching {
                     pinching = true
                     if axis == .page { withAnimation(.spring(duration: 0.2)) { dragX = 0 } }
