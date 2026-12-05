@@ -98,3 +98,26 @@ targets:
           NSAllowsLocalNetworking: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  ShiJingTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ShiJingTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.love1017best.shijing.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/拾景.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/拾景"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: ShiJing
+schemes:
+  ShiJing:
+    build:
+      targets:
+        ShiJing: all
+        ShiJingWidget: all
+        ShiJingTests: [test]
+    test:
+      targets:
+        - ShiJingTests

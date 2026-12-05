@@ -291,7 +291,7 @@ struct AllWallpapersView: View {
     }
 
     /// 原图所在的目录（纯 Swift 路径切分，去掉 /Volumes/xxx 挂载点，最多留两级，不然菜单里放不下）
-    private static func folderName(of w: Wallpaper) -> String? {
+    static func folderName(of w: Wallpaper) -> String? {
         guard let src = w.source, !src.isEmpty else { return nil }
         guard let lastSlash = src.lastIndex(of: "/") else { return "根目录" }
         var comps = src[..<lastSlash].split(separator: "/")

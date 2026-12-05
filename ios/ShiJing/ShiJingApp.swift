@@ -4,10 +4,19 @@ import UserNotifications
 
 @main
 struct ShiJingApp: App {
+    private static var isTesting: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
+
     init() {
         #if canImport(UIKit)
         RunNotifier.isForeground = { UIApplication.shared.applicationState == .active }
         #endif
+        guard !Self.isTesting else { return }
         // 以前 App 的图片也进过系统的 HTTP 缓存，现在不用了（图片自己有磁盘缓存），清掉攒下的那份
         Task.detached(priority: .utility) { URLCache.shared.removeAllCachedResponses() }
         Notifications.setUp()
@@ -16,7 +25,9 @@ struct ShiJingApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-demoWidgets") {
+            if Self.isTesting {
+                Color.clear
+            } else if ProcessInfo.processInfo.arguments.contains("-demoWidgets") {
                 WidgetDemo()
             } else {
                 RootView()

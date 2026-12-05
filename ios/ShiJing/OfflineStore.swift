@@ -100,6 +100,15 @@ final class OfflineStore {
             return try? LocalJSONCodec.makeDecoder().decode(Cached<T>.self, from: data)
         }.value
     }
+
+    #if DEBUG
+    /// 测试用：等待串行写盘队列里的所有任务完成，避免断言竞态。
+    nonisolated func flushWrites() async {
+        await withCheckedContinuation { cont in
+            Self.writeQueue.async { cont.resume() }
+        }
+    }
+    #endif
 }
 
 /// 记录页缓存的种类，对应记录页里的三个列表。
