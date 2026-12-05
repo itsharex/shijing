@@ -71,7 +71,7 @@ struct PairView: View {
                             .disabled(requested)
                     }
                 } header: {
-                    HelpHeader("这台设备", "该名称将显示在电脑的「设置 › 手机遥控」中，用于区分不同设备。\n修改后会自动记住，之后也可在电脑端重命名。")
+                    HelpHeader("这台设备", "这个名字会显示在电脑的「设置 › 手机遥控」里，用来区分不同设备。\n改完会自动记住，以后也能在电脑上重命名。")
                 }
                 if requested {
                     Section {

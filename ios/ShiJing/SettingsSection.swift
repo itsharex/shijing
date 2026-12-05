@@ -175,7 +175,7 @@ struct SettingsPage: View {
             Text("版本")
         } footer: {
             if !state.version.isEmpty, state.version != AppVersion.short {
-                Text("两边版本不一致，有的功能可能用不了，建议两边都升级到最新版本。")
+                Text("两端版本不一致，部分功能可能无法使用，请升级到最新版本。")
             }
         }
         if let expiry = SigningExpiry.text {
@@ -260,8 +260,8 @@ struct SettingsPage: View {
     private var macNoticeSection: some View {
         if session.offline {
             Section {
-                NoticeRow(icon: "wifi.slash", title: "现在无法连接电脑，设置仅可查看",
-                          detail: "修改设置与更换壁纸需连接电脑。\n离线记录的「移出」「不再选」将在重连后自动执行，「删除原图」需再次确认。")
+                NoticeRow(icon: "wifi.slash", title: "现在无法连接电脑，设置只能查看",
+                          detail: "连接电脑后才能修改设置和换壁纸。\n离线记下的「移出」「不再选」连上电脑后自动处理，「删除原图」要确认一次才会删除。")
             }
         }
     }
@@ -300,7 +300,7 @@ struct SettingsPage: View {
             }
             toggle("优先选未更换过的", set.preferUnseen, key: "prefer_unseen", disabled: disabled)
         } header: {
-            HelpHeader("采样", "平衡采样：优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。同时开启「优先选未更换过的」时，本轮已全部轮换过的文件夹会先跳过，待整库轮完后再从头计入。\n优先选未更换过的：本轮尚未更换过的图片优先入选，整个图库都更换过一遍后再从头开始。")
+            HelpHeader("采样", "平衡采样：优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。同时开启「优先选未更换过的」时，本轮已经换完的文件夹会跳过，整库轮完一遍后再重新参与。\n优先选未更换过的：本轮尚未更换过的图片优先入选，整个图库都更换过一遍后再从头开始。")
         } footer: {
             if set.preferUnseen, let rot = state.rotationText {
                 Text("本轮整库轮换进度：\(rot)")
@@ -428,7 +428,7 @@ struct SettingsPage: View {
                 LabeledContent("图库目录", value: "\(state.libraryDirs) 个")
             }
         } header: {
-            HelpHeader("图库", "筛选 + 采样会先删除不合格的原图；仅采样不修改原文件。目录只能在电脑的「图库」页增删，手机端仅支持查看。")
+            HelpHeader("图库", "筛选 + 采样会先删除不合格的原图；仅采样不修改原文件。目录只能在电脑的「图库」页增删，手机上只能查看。")
         }
     }
 
@@ -447,7 +447,7 @@ struct SettingsPage: View {
                         .disabled(session.offline)
                 }
             } header: {
-                HelpHeader("待删除（\(items.count)）", "图库未连接时请求删除的原图将在电脑端排队，图库重连后自动删除。\n取消后图库原图保留，本地壁纸文件夹中的副本保持移出状态。")
+                HelpHeader("待删除（\(items.count)）", "图库未连接时点的「删除原图」会先排在电脑上，图库连上后自动删除。\n取消后原图保留，壁纸文件夹里的那份仍处于移出状态。")
             }
             .cancelAllPendingDialog(count: items.count, isPresented: $confirmCancelAllPending, session: session)
         }
@@ -473,7 +473,7 @@ struct SettingsPage: View {
                 }
             }
         } header: {
-            HelpHeader("待处理操作", "离线记录的「移出」与「不再选」将在重连后自动执行。\n「删除原图」不可撤销，重连后需确认才会删除。")
+            HelpHeader("待处理操作", "离线记下的「移出」「不再选」连上电脑后自动处理。\n「删除原图」不可撤销，连上后要确认一次才会删除。")
         }
     }
 

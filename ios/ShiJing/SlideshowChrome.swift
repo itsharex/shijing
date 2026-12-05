@@ -182,7 +182,7 @@ extension SlideshowView {
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("跳转到当前图片的大图预览进行整理")
+        .accessibilityLabel("退出幻灯片并打开当前图片的大图预览")
     }
 
     private var closeButton: some View {

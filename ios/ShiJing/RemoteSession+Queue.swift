@@ -220,7 +220,7 @@ extension RemoteSession {
         guard queued.contains(where: { $0.id == a.id }) else { return .cancelled } // 拉列表期间被取消
         guard wall(named: a.name) != nil else {
             removeQueued(a.id)
-            actionError = "「\(a.name)」已不在当前批次中，原图未删除，如需删除请在电脑端操作。"
+            actionError = "「\(a.name)」已不在当前批次，原图未删除，要删除请到电脑上操作。"
             return .expired
         }
         let before = pendingCount
@@ -280,7 +280,7 @@ extension RemoteSession {
         await refreshWalls() // 批量删完把列表、walls_rev 和电脑对齐
         var msg = "已删除 \(deleted) 张原图"
         if expired > 0 { msg += "，\(expired) 张已不在这一批，跳过" }
-        if left > 0 { msg += "，\(left) 张先留着" }
+        if left > 0 { msg += "，\(left) 张保留待确认" }
         showNotice(msg)
         if deleted > 0 { Task { await refreshRecordsCache() } }
     }

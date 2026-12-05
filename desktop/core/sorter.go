@@ -227,7 +227,7 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	stateDirty := false
 	if o.Incremental && (state.Thresholds == nil || *state.Thresholds != th) {
 		if len(state.DirsNano) > 0 || len(state.Dirs) > 0 || len(state.Rejected) > 0 || len(state.SampleCache) > 0 {
-			logf("🔄 筛选阈值或判断规则与上次不同，增量缓存已失效，本次将全量重新检查")
+			logf("🔄 筛选阈值或判断规则变了，增量缓存失效，本次全部重新检查")
 			stateDirty = true
 		}
 		state = sorterState{}

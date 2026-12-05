@@ -93,7 +93,7 @@ func (a *app) hero(c *ui.Context) {
 				case n > 0 && n == dirCount:
 					warn = "图库目录均未挂载，连接后可在「图库」中重新检查"
 				case n > 0:
-					warn = fmt.Sprintf("%d 个目录未挂载，本次将跳过", n)
+					warn = fmt.Sprintf("%d 个目录未挂载，本次会跳过", n)
 				}
 				if warn != "" {
 					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {

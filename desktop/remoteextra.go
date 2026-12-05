@@ -290,7 +290,7 @@ func (rs *remoteServer) handleExcludedAdd(w http.ResponseWriter, r *http.Request
 			added++
 		}
 		if added > 0 {
-			a.appendLog("📱 「" + dev + "」离线时记下的 " + strconv.Itoa(added) + " 张「不再选」已补上")
+			a.appendLog("📱 「" + dev + "」离线时记下的 " + strconv.Itoa(added) + " 张「不再选」已处理")
 		}
 		list = rs.excludedList()
 	}) {

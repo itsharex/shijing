@@ -38,9 +38,9 @@ struct OfflineCacheSection: View {
             Group {
                 // 四档缓存各一行：这一批里存了多少张 / 这一批共多少张 · 占多少
                 cacheRow(.thumb, "缩略图缓存", "壁纸网格中显示的缩略图。")
-                cacheRow(.hero, "横幅缓存", "概览顶部轮播使用的横幅图，当前批次每张均会缓存。")
-                cacheRow(.image, "大图缓存", "查看大图时使用的高清预览图。\n若已保存原图，将直接从本地原图解码，不再重复下载。")
-                cacheRow(.original, "原图缓存", "图库中的原始文件。\n开启「保存原图」后下载，便于离线时保存到相册或分享。")
+                cacheRow(.hero, "横幅缓存", "概览顶部轮播用的横幅图，这一批每张都会缓存。")
+                cacheRow(.image, "大图缓存", "查看大图时用的高清预览图。\n已经存了原图的直接从本地原图解码，不再重复下载。")
+                cacheRow(.original, "原图缓存", "图库里的原始文件。\n打开「保存原图」后会提前下载，离线也能存相册或分享。")
 
                 HStack {
                     if store.prefetching { ProgressView().controlSize(.small) }

@@ -202,7 +202,7 @@ enum TimelineMaker {
             snap = WidgetCache.load(key) ?? (legacyKey != key ? WidgetCache.load(legacyKey) : nil)
             offlineSince = snap?.at
             if snap == nil {
-                problem = held ? "离线模式：手机上还没有缓存" : "无法连接 \(mac.name)，Mac 可能处于睡眠状态或不在同一网络"
+                problem = held ? "离线模式：手机上尚无缓存" : "无法连接 \(mac.name)，Mac 可能处于睡眠状态或不在同一网络"
             }
         }
 

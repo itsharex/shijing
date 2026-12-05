@@ -100,7 +100,7 @@ struct ConnectionFallback: View {
             ContentUnavailableView {
                 Label("离线模式", systemImage: "wifi.slash")
             } description: {
-                Text(msg + "\n手机上还没有这台 Mac 的缓存。")
+                Text(msg + "\n手机上尚无这台 Mac 的缓存。")
             } actions: {
                 if session.hold == .manual {
                     Button("退出离线模式") { OfflineMode.shared.manual = false }.buttonStyle(.bordered)

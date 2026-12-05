@@ -257,7 +257,7 @@ struct LogView: View {
 
     private func load() async {
         let r = await loadRecord(session, .log,
-                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后自动同步。") {
             try await $0.log()
         }
         lines = r.value
@@ -336,7 +336,7 @@ struct DeletionsView: View {
                         pendingEntrySection
                         if list.items.isEmpty {
                             Section {
-                                Text("还没有已完成的删除记录。").foregroundStyle(.secondary)
+                                Text("尚无已完成的删除记录。").foregroundStyle(.secondary)
                             }
                         } else {
                             Section {
@@ -479,7 +479,7 @@ struct DeletionsView: View {
 
     private func load() async {
         let r = await loadRecord(session, .deletions,
-                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后自动同步。") {
             try await session.fetchDeletions($0)
         }
         list = r.value
@@ -548,7 +548,7 @@ struct ExcludedView: View {
                         } footer: {
                             Text(session.offline
                                  ? "离线时只能查看，连接电脑后再恢复。"
-                                 : "恢复后，这些原图将在后续更换壁纸时重新参与采样。\n可点击右侧「恢复」或左滑单独恢复。")
+                                 : "恢复后，这些原图下次换壁纸会重新参与采样。\n点右侧「恢复」或左滑可以单张恢复。")
                         }
                         // 「全部恢复」放在列表末尾：原来在导航栏右下角，三栏并排后 tab 页的 toolbar
                         // 会叠到别的栏上，放在这里也更容易看见
@@ -579,7 +579,7 @@ struct ExcludedView: View {
 
     private func load() async {
         let r = await loadRecord(session, .excluded,
-                                 offlineNote: "暂无本地缓存，连接电脑后将自动同步。") {
+                                 offlineNote: "暂无本地缓存，连接电脑后自动同步。") {
             try await $0.excluded()
         }
         items = r.value

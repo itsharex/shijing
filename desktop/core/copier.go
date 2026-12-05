@@ -565,7 +565,7 @@ func CopySamples(o CopyOptions, rep Reporter, r *rand.Rand) (CopyResult, error) 
 	logf("✅ 完成! 已处理 %d 张图片", len(selected))
 	logf("💾 目标目录: %s", destDir)
 	if o.ArchiveEnabled {
-		logf("🔗 归档副本已创建 (子文件夹名: %s，优先硬链接，不支持时自动降级为软链接)", o.ArchiveSubdirName)
+		logf("🔗 归档副本已创建（子文件夹名：%s，优先硬链接，不支持时改用软链接）", o.ArchiveSubdirName)
 	}
 	return res, nil
 }

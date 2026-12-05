@@ -33,7 +33,7 @@ struct QueuedActionsView: View {
                         Text("待确认删除原图（\(deletes.count)）")
                     } footer: {
                         Text(live
-                             ? "删除不可撤销，并记入电脑的删除记录；已不在当前批次中的壁纸将自动跳过。"
+                             ? "删除不可撤销，会记入电脑的删除记录；已经不在这一批里的壁纸会跳过。"
                              : "连接电脑后才能确认删除。缩略图是离线时缓存的图片。")
                     }
                 }
@@ -45,13 +45,13 @@ struct QueuedActionsView: View {
                     } header: {
                         Text("连接电脑后自动处理（\(others.count)）")
                     } footer: {
-                        Text(live ? "正在依次处理，暂时无法处理的条目将保留在列表中。" : "连接电脑后自动处理。")
+                        Text(live ? "正在逐条处理，暂时没法处理的先留在列表里。" : "连接电脑后自动处理。")
                     }
                 }
                 Section {
                     Button("全部取消", role: .destructive) { session.cancelAllQueued() }
                 } footer: {
-                    Text("取消后图片将恢复至列表原位；取消「删除原图」将保留图库原文件。")
+                    Text("取消后图片放回列表原位；取消「删除原图」会保留图库原图。")
                 }
             }
         }

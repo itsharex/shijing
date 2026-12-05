@@ -72,10 +72,10 @@ struct RunWallpaperIntent: AppIntent {
         let dialog: String = try await withRecoveredClient { mac, client in
             let before = try await client.state(timeout: 6)
             if before.running { return "「\(mac.name)」正在更换壁纸，请等待本次更换完成。" }
-            if let b = before.blocked { return "现在换不了：\(b)" }
+            if let b = before.blocked { return "当前无法更换壁纸：\(b)" }
             let s = try await client.run(deleteOriginals: deleteOriginals)
             WidgetReload.all()
-            return s.running ? "好的，「\(mac.name)」开始换一批 \(s.sampleCount) 张壁纸。" : "\(s.title)"
+            return s.running ? "「\(mac.name)」已开始更换 \(s.sampleCount) 张壁纸。" : "\(s.title)"
         }
         return .result(dialog: "\(dialog)")
     }
@@ -90,7 +90,7 @@ struct StopWallpaperIntent: AppIntent {
             guard try await client.state(timeout: 6).running else { return "「\(mac.name)」当前没有在更换壁纸。" }
             _ = try await client.stop()
             WidgetReload.all()
-            return "已经让「\(mac.name)」停下。"
+            return "已请求「\(mac.name)」停止更换壁纸。"
         }
         return .result(dialog: "\(dialog)")
     }

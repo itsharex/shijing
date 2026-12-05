@@ -127,7 +127,7 @@ struct LibraryDirsView: View {
                         }
                         .disabled(session.offline)
                     } header: {
-                        HelpHeader("目录", "点击「重新检查挂载」将刷新电脑端的图库连接状态。\n图库目录的增删需在电脑端「图库」页操作。")
+                        HelpHeader("目录", "点「重新检查挂载」会刷新电脑上的图库连接状态。\n增删目录要在电脑的「图库」页操作。")
                     }
                 }
                 .contentWidthCap(max: 680)

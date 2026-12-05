@@ -398,10 +398,10 @@ struct PhotoView: View {
         if let problem = entry.problem { return problem }
         // 壁纸小组件的时间线上只有第一条带状态，其余条目靠有没有挑到图来判断
         if let name = entry.wallName, !name.isEmpty {
-            return entry.offlineSince != nil ? "离线 · 这张还没缓存" : "这张还没载入，稍后刷新"
+            return entry.offlineSince != nil ? "离线 · 图片尚未缓存" : "图片尚未载入，稍后刷新"
         }
         if entry.state == nil { return "正在读取…" }
-        if entry.offlineSince != nil { return "离线 · 这张还没缓存" }
+        if entry.offlineSince != nil { return "离线 · 图片尚未缓存" }
         return "壁纸文件夹是空的"
     }
 

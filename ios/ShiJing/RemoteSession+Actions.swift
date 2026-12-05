@@ -213,7 +213,7 @@ extension RemoteSession {
             actionError = Self.describe(e)
             noteNetworkFailure(e)
         } catch {
-            actionError = "存不进相册：\(error.localizedDescription)"
+            actionError = "保存到相册失败：\(error.localizedDescription)"
         }
     }
 

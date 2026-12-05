@@ -50,7 +50,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			},
 			func() {
 				settingRow(c, "平衡采样",
-					"优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。\n同时开启「优先选未更换过的」时，本轮已全部轮换过的文件夹会先跳过，待整库轮完后再从头计入。", func(l ui.Element) {
+					"优先让每个子文件夹至少入选一张，避免少数几个大文件夹占满名额。\n同时开启「优先选未更换过的」时，本轮已经换完的文件夹会跳过，整库轮完一遍后再重新参与。", func(l ui.Element) {
 						ui.Switch(c, &a.cfg.BalanceFirst).LabelledBy(l)
 					})
 			},
@@ -158,7 +158,7 @@ func (a *app) settingsPage(c *ui.Context) {
 func (a *app) archiveGroup(c *ui.Context) {
 	rows := []func(){
 		func() {
-			settingRow(c, "启用归档", "将每次选中的图片在图库旁另存一份链接，方便集中查看。\n优先创建不占用空间的硬链接，不支持时改用软链接；每次更换壁纸前会清空上一批归档。", func(l ui.Element) {
+			settingRow(c, "启用归档", "把每次选中的图片在图库旁另存一份链接，方便集中查看。\n优先建硬链接（不占额外空间），不支持时改用软链接；每次换壁纸前清空上一批归档。", func(l ui.Element) {
 				ui.Switch(c, &a.cfg.ArchiveEnabled).LabelledBy(l)
 			})
 		},
@@ -171,13 +171,13 @@ func (a *app) archiveGroup(c *ui.Context) {
 				})
 			},
 			func() {
-				wideRow(c, "归档位置", "选填。留空时默认创建在各图库目录的上一级目录。\n若已填写下方的 NFS 路径，将默认创建在该路径下。", func() {
+				wideRow(c, "归档位置", "选填。留空时建在各图库目录的上一级；填了 NFS 根目录时，建在 NFS 根目录下。", func() {
 					a.pathInput(c, &a.cfg.ArchiveDirOverride, "归档位置", "选择归档位置（留空时默认使用各图库目录的上一级）")
 				})
 			},
 			func() {
 				wideRow(c, "SMB / NFS 路径映射", "选填，留空时直接使用图库原路径。\n"+
-					"SMB 挂载不支持创建硬链接。若同一共享目录也通过 NFS 挂载，填写两边对应的根目录，归档即可在 NFS 下创建硬链接（不占空间，Windows 也可读取）。\n"+
+					"SMB 挂载不支持硬链接。同一个共享目录同时挂了 NFS 时，填好两边的根目录，归档会改在 NFS 路径下建硬链接（不占空间，Windows 也能读）。\n"+
 					"采样与复制仍使用图库原路径。", func() {
 					ui.Column(c).Gap(10).Children(func() {
 						mountFlow(c, a.cfg.ArchiveSMBRoot, a.cfg.ArchiveNFSRoot)

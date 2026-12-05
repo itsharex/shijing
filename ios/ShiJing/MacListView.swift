@@ -233,7 +233,7 @@ private struct EditMacAddressView: View {
                     TextField("端口", text: $port)
                         .iOSKeyboard(.numberPad)
                 } footer: {
-                    Text("保存前会连接新地址验证设备身份，原有的配对状态、本地缓存与待处理操作均会保留。")
+                    Text("保存前会连一次新地址核对设备身份，原有的配对、本地缓存和待处理操作都会保留。")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }

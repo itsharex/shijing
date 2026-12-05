@@ -111,7 +111,7 @@ func (a *app) openQRPair() {
 		a.toast = "手机遥控没有在监听，先打开「允许手机遥控」"
 		return
 	case len(ips) == 0:
-		a.toast = "找不到这台 Mac 的局域网地址（没有连 Wi‑Fi 或网线？）"
+		a.toast = "找不到这台 Mac 的局域网地址（请检查 Wi‑Fi 或网线连接）"
 		return
 	}
 	p := a.remote.startPair("iPhone", "", true)

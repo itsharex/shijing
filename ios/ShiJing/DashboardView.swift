@@ -300,7 +300,7 @@ struct DashboardView: View {
     private func runNote(_ s: RemoteSession.DashboardSlice) -> String? {
         if session.offline { return "连接电脑后才能换一批。" }
         if let b = s.blocked { return b }
-        if s.unmounted > 0 { return "上次检查有 \(s.unmounted) 个图库目录未连接，更换壁纸前将重新检查。" }
+        if s.unmounted > 0 { return "上次检查有 \(s.unmounted) 个图库目录未连接，换壁纸前会重新检查。" }
         if s.willDelete { return "此操作会删除图库中的不合格原图，执行时可以选择仅模拟。" }
         return nil
     }
@@ -448,7 +448,7 @@ struct DashboardView: View {
                         QueuedActionsView(session: session)
                     } label: {
                         NoticeRow(icon: "trash", title: "这台手机有 \(mine) 张待确认",
-                                  detail: live ? "点击核对并确认删除，取消后图片将恢复至列表。"
+                                  detail: live ? "点开核对后确认删除，取消会把图片放回列表。"
                                                : "连接电脑后才能确认删除，当前可点击查看明细。",
                                   color: .red)
                     }
