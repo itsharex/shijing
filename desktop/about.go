@@ -52,7 +52,7 @@ func (a *app) aboutPage(c *ui.Context) {
 		infoRow(iconTag, "版本", a.versionLabel(), nil),
 		infoRow(iconCode, "构建", "Go + MyGo 原生界面", nil),
 		infoRow(iconFolder, "数据文件夹", tildify(dataDir), func() {
-			iconButton(c, iconExternal, "在 Finder 中显示", false).Label("数据文件夹 在 Finder 中显示").
+			iconButton(c, iconExternal, "在 Finder 中显示").Label("数据文件夹 在 Finder 中显示").
 				OnClick(func() { a.openPath(dataDir) })
 		}),
 	)

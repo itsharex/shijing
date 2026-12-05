@@ -102,6 +102,20 @@ func cachedScaled(path string, width int) image.Image {
 
 // writeThumbCache 先写临时文件再改名，两个解码同时写同一张也不会读到写了一半的。
 func writeThumbCache(file string, img image.Image) bool {
+	return writeThumbCacheWith(file, func(tmp *os.File) error {
+		return jpeg.Encode(tmp, img, &jpeg.Options{Quality: thumbJPEGQuality})
+	})
+}
+
+// writeThumbCacheBytes 把已编码好的 JPEG 字节原子落盘到缩略图缓存。
+func writeThumbCacheBytes(file string, data []byte) bool {
+	return writeThumbCacheWith(file, func(tmp *os.File) error {
+		_, err := tmp.Write(data)
+		return err
+	})
+}
+
+func writeThumbCacheWith(file string, write func(*os.File) error) bool {
 	if os.MkdirAll(filepath.Dir(file), 0o755) != nil {
 		return false
 	}
@@ -109,13 +123,13 @@ func writeThumbCache(file string, img image.Image) bool {
 	if err != nil {
 		return false
 	}
-	err = jpeg.Encode(tmp, img, &jpeg.Options{Quality: thumbJPEGQuality})
+	err = write(tmp)
 	if tmp.Close() != nil || err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return false
 	}
 	if os.Rename(tmp.Name(), file) != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return false
 	}
 	return true

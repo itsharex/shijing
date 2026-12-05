@@ -86,22 +86,51 @@ func exifOrientation(r io.Reader) int {
 	return 1
 }
 
-// tiffOrientationFromSeeker 在支持 Seek 的 TIFF 文件里直接跳到 IFD0 读取 0x0112（Orientation）。
-func tiffOrientationFromSeeker(rs io.ReadSeeker, head [8]byte) int {
+// parseTIFFHeader 解析 8 字节 TIFF 文件头，返回字节序和 IFD0 偏移量。
+func parseTIFFHeader(b []byte) (binary.ByteOrder, int64, bool) {
+	if len(b) < 8 {
+		return nil, 0, false
+	}
 	var bo binary.ByteOrder
-	switch string(head[:2]) {
+	switch string(b[:2]) {
 	case "II":
 		bo = binary.LittleEndian
 	case "MM":
 		bo = binary.BigEndian
 	default:
-		return 1
+		return nil, 0, false
 	}
-	if bo.Uint16(head[2:4]) != 42 {
-		return 1
+	if bo.Uint16(b[2:4]) != 42 {
+		return nil, 0, false
 	}
-	off := int64(bo.Uint32(head[4:8]))
+	off := int64(bo.Uint32(b[4:8]))
 	if off < 8 {
+		return nil, 0, false
+	}
+	return bo, off, true
+}
+
+// findTIFFOrientation 在连续的 IFD0 条目字节切片（每条 12 字节）中查找 0x0112（Orientation）。
+func findTIFFOrientation(bo binary.ByteOrder, entries []byte, n int) int {
+	for i := range n {
+		e := i * 12
+		if e+12 > len(entries) {
+			return 1
+		}
+		if bo.Uint16(entries[e:]) == 0x0112 {
+			if v := int(bo.Uint16(entries[e+8:])); v >= 1 && v <= 8 {
+				return v
+			}
+			return 1
+		}
+	}
+	return 1
+}
+
+// tiffOrientationFromSeeker 在支持 Seek 的 TIFF 文件里直接跳到 IFD0 读取 0x0112（Orientation）。
+func tiffOrientationFromSeeker(rs io.ReadSeeker, head [8]byte) int {
+	bo, off, ok := parseTIFFHeader(head[:])
+	if !ok {
 		return 1
 	}
 	if _, err := rs.Seek(off, io.SeekStart); err != nil {
@@ -119,16 +148,7 @@ func tiffOrientationFromSeeker(rs io.ReadSeeker, head [8]byte) int {
 	if _, err := io.ReadFull(rs, entries); err != nil {
 		return 1
 	}
-	for i := range n {
-		e := i * 12
-		if bo.Uint16(entries[e:]) == 0x0112 {
-			if v := int(bo.Uint16(entries[e+8:])); v >= 1 && v <= 8 {
-				return v
-			}
-			return 1
-		}
-	}
-	return 1
+	return findTIFFOrientation(bo, entries, n)
 }
 
 // jpegOrientationFromSlice 在已读入内存的 JPEG 头部切片中解析 EXIF 方向，零分配。
@@ -179,25 +199,11 @@ func jpegOrientationFromSlice(b []byte) (orient int, done bool) {
 // tiffOrientationFromSlice 尝试在已读入内存的 TIFF 头部切片里解析 IFD0 方向。
 // 当 IFD0 偏移或条目超出切片范围时返回 done=false，交由 tiffOrientationFromSeeker 定位读取。
 func tiffOrientationFromSlice(b []byte) (orient int, done bool) {
-	if len(b) < 8 {
+	bo, off64, ok := parseTIFFHeader(b)
+	if !ok {
 		return 1, true
 	}
-	var bo binary.ByteOrder
-	switch string(b[:2]) {
-	case "II":
-		bo = binary.LittleEndian
-	case "MM":
-		bo = binary.BigEndian
-	default:
-		return 1, true
-	}
-	if bo.Uint16(b[2:4]) != 42 {
-		return 1, true
-	}
-	off := int(bo.Uint32(b[4:8]))
-	if off < 8 {
-		return 1, true
-	}
+	off := int(off64)
 	if off+2 > len(b) {
 		return 1, false
 	}
@@ -208,39 +214,19 @@ func tiffOrientationFromSlice(b []byte) (orient int, done bool) {
 	if off+2+n*12 > len(b) {
 		return 1, false
 	}
-	return tiffOrientation(b), true
+	return findTIFFOrientation(bo, b[off+2:], n), true
 }
 
 // tiffOrientation 在 TIFF 结构的第一个 IFD 里找 0x0112（Orientation）。
 func tiffOrientation(b []byte) int {
-	if len(b) < 8 {
+	bo, off64, ok := parseTIFFHeader(b)
+	if !ok {
 		return 1
 	}
-	var bo binary.ByteOrder
-	switch string(b[:2]) {
-	case "II":
-		bo = binary.LittleEndian
-	case "MM":
-		bo = binary.BigEndian
-	default:
+	off := int(off64)
+	if off+2 > len(b) {
 		return 1
 	}
-	off := int(bo.Uint32(b[4:]))
-	if off < 8 || off+2 > len(b) {
-		return 1
-	}
-	n := int(bo.Uint16(b[off:]))
-	for i := range n {
-		e := off + 2 + i*12
-		if e+12 > len(b) {
-			return 1
-		}
-		if bo.Uint16(b[e:]) == 0x0112 {
-			if v := int(bo.Uint16(b[e+8:])); v >= 1 && v <= 8 {
-				return v
-			}
-			return 1
-		}
-	}
-	return 1
+	n := int(bo.Uint16(b[off : off+2]))
+	return findTIFFOrientation(bo, b[off+2:], n)
 }

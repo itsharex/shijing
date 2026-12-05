@@ -163,10 +163,7 @@ extension ImageStore {
     /// 清掉某台 Mac 的缓存（内存里的一起）。默认清除该 Mac 全部四档并移除目录。
     /// 下次连上电脑会从队列第一项开始慢慢补回来。
     func clear(macID: String, _ kinds: [ImageKind] = ImageKind.allCases) {
-        task?.cancel()
-        task = nil
-        gen += 1
-        prefetching = false
+        stopPrefetchTask()
         prefetchPaused = false
         prefetchHitLimit = false
         prefetchDone = 0

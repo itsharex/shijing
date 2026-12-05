@@ -126,11 +126,31 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
                 DispatchQueue.main.async {
-                    if ok { self?.start() } else { self?.showDenied() }
+                    guard let self, self.viewIfLoaded?.window != nil else { return }
+                    if ok { self.start() } else { self.showDenied() }
                 }
             }
         default:
             showDenied()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopSessionAsync()
+    }
+
+    deinit {
+        let s = session
+        Task.detached {
+            if s.isRunning { s.stopRunning() }
+        }
+    }
+
+    private func stopSessionAsync() {
+        let s = session
+        Task.detached {
+            if s.isRunning { s.stopRunning() }
         }
     }
 
@@ -188,7 +208,7 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
               let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               let text = obj.stringValue else { return }
         fired = true
-        session.stopRunning()
+        stopSessionAsync()
         onCode?(text)
     }
 }

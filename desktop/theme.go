@@ -265,14 +265,8 @@ func pill(c *ui.Context, text string, color ui.Color) ui.Element {
 		Padding(2, 8).Radius(9).Background(color.Alpha(0.14))
 }
 
-func iconButton(c *ui.Context, icon *ui.SVG, label string, primary bool) ui.Element {
-	var b ui.Element
-	if primary {
-		b = ui.PrimaryButton(c, "")
-	} else {
-		b = ui.Button(c, "")
-	}
-	return b.Label(label).Children(func() {
+func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return ui.Button(c, "").Label(label).Children(func() {
 		ui.Icon(c, icon)
 		ui.Text(c, label).SingleLine()
 	})

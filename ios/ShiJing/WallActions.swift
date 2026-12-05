@@ -87,7 +87,7 @@ extension WallActionKind {
         // 离线时整理只是把操作记下来（连上后补），不用管电脑上是不是正在换壁纸：
         // 那份状态是断开前同步的，可能早就结束了，按它禁用会让人一直点不了
         if session.offline { return session.acting == nil }
-        return session.acting == nil && session.state?.running != true
+        return session.acting == nil && !session.isRunning
     }
 
     @MainActor
@@ -200,7 +200,7 @@ struct UndoRemoveButton: View {
                     if session.acting == name { ProgressView() } else { Image(systemName: "arrow.uturn.backward") }
                 }
             }
-            .disabled(session.acting != nil || (!session.offline && session.state?.running == true))
+            .disabled(session.acting != nil || (!session.offline && session.isRunning))
         }
     }
 }
@@ -214,11 +214,17 @@ struct ShareOriginalButton: View {
     var glass = false
     /// 预览底部那排的直径（窄屏上要和关闭按钮一起收窄）
     var size: CGFloat = 44
+    /// 外层已查询过离线原图是否存在时直接传入，避免重复触发后台磁盘探测
+    var hasCachedOriginal: Bool? = nil
     @State private var loading = false
     /// 这颗按钮在屏幕上的位置，弹分享面板时当锚点用（见 SharePresenter）
     @State private var anchor: CGRect = .zero
     /// 异步检查本地是否有原图缓存，避免 body 热路径同步调 FileManager.fileExists
-    @State private var hasCachedOriginal = false
+    @State private var probedCachedOriginal = false
+
+    private var cachedOriginalAvailable: Bool {
+        hasCachedOriginal ?? probedCachedOriginal
+    }
 
     var body: some View {
         Group {
@@ -228,12 +234,12 @@ struct ShareOriginalButton: View {
                 button.buttonStyle(.bordered).buttonBorderShape(.circle)
             }
         }
-        .disabled(loading || (session.offline && !hasCachedOriginal)) // 离线、手机上又没存过：下载不了
+        .disabled(loading || (session.offline && !cachedOriginalAvailable)) // 离线、手机上又没存过：下载不了
         .accessibilityLabel("分享原图")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor = $0 }
-        .task(id: "\(session.macID)|\(wall.name)|\(session.offline)|\(ImageStore.shared.prefetchOriginalDone)") {
-            guard session.offline else {
-                hasCachedOriginal = false
+        .task(id: "\(session.macID)|\(wall.name)|\(session.offline)|\(hasCachedOriginal != nil)") {
+            guard hasCachedOriginal == nil, session.offline else {
+                probedCachedOriginal = false
                 return
             }
             let macID = session.macID.uuidString
@@ -242,7 +248,7 @@ struct ShareOriginalButton: View {
                 ImageStore.cachedOriginal(macID: macID, name: name) != nil
             }.value
             guard !Task.isCancelled else { return }
-            hasCachedOriginal = exists
+            probedCachedOriginal = exists
         }
     }
 

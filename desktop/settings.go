@@ -142,7 +142,7 @@ func (a *app) settingsPage(c *ui.Context) {
 		group(c, "配置文件", "",
 			func() {
 				settingRowNote(c, "config.json", "", a.cfgPath, func(ui.Element) {
-					iconButton(c, iconExternal, "在 Finder 中显示", false).OnClick(func() {
+					iconButton(c, iconExternal, "在 Finder 中显示").OnClick(func() {
 						a.openPath(filepath.Dir(a.cfgPath))
 					})
 					ui.Button(c, "导入配置…").OnClick(a.importConfig)

@@ -88,7 +88,6 @@ struct PendingItem: Codable, Identifiable, Equatable {
     var at: Double
     var id: String { path }
     var name: String { (display as NSString).lastPathComponent }
-    var folder: String { (display as NSString).deletingLastPathComponent }
     var date: Date { Date(timeIntervalSince1970: at) }
 }
 

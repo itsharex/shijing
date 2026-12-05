@@ -316,6 +316,9 @@ struct AllWallpapersView: View {
         folderCounts = counts
         sortedFolders = counts.keys.sorted()
         numbering = nums
+        if !selected.isEmpty {
+            selected.formIntersection(nums.keys)
+        }
         if let folder, counts[folder] == nil {
             self.folder = nil
         }
@@ -382,15 +385,16 @@ struct AllWallpapersView: View {
                     Label("移出 \(selected.count)", systemImage: "minus.circle")
                 }
                 .buttonStyle(.bordered)
+                .disabled(selected.isEmpty)
                 Button {
                     Task { await apply(exclude: true) }
                 } label: {
                     Label("不再选 \(selected.count)", systemImage: "nosign")
                 }
                 .buttonStyle(.bordered)
+                .disabled(selected.isEmpty)
             }
         }
-        .disabled(selected.isEmpty)
         .padding(12)
         .glassBackground(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(.horizontal, 16)

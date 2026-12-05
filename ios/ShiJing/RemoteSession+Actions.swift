@@ -315,13 +315,12 @@ extension RemoteSession {
         }
         // ETag 命中但本地副本已不在，清掉 ETag 全量重拉一次
         deletionsETag = nil
-        if let res = try await client.deletions(ifNoneMatch: nil) {
-            deletionsETag = res.etag
-            cachedDeletions = res.list
-            OfflineStore.shared.saveRecord(macID.uuidString, .deletions, res.list)
-            return res.list
-        }
-        return try await client.deletions()
+        let res = try await client.deletions(ifNoneMatch: nil)
+        guard let res else { return try await client.deletions() }
+        deletionsETag = res.etag
+        cachedDeletions = res.list
+        OfflineStore.shared.saveRecord(macID.uuidString, .deletions, res.list)
+        return res.list
     }
 
     /// 把当前状态和壁纸列表写到磁盘（离线时显示的上次样子）。运行中状态推得很密，最多 5 秒写一次；

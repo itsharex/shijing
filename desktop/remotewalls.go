@@ -46,8 +46,7 @@ type wallsSnapshot struct {
 	dir      string
 	paths    map[string]string // 文件名 → 完整路径
 	list     []remoteWall
-	sources  map[string]string // 文件名 → 原图完整路径
-	hero     string            // 横幅图的文件名（和桌面概览顶部那张一样），没有时为空
+	hero     string // 横幅图的文件名（和桌面概览顶部那张一样），没有时为空
 }
 
 // imgFlight 用于 handleWallImage 的单飞去重：并发请求同一张未缓存图片只解码和编码一次。
@@ -118,20 +117,16 @@ func (rs *remoteServer) publishWalls(rev string, w *wallpapers, isSampleOnly fun
 		return
 	}
 	s := wallsSnapshot{
-		rev:     rev,
-		dir:     w.dir,
-		hero:    hero,
-		paths:   make(map[string]string, len(w.all)),
-		sources: make(map[string]string, len(w.sources)),
-		list:    make([]remoteWall, 0, len(w.all)),
+		rev:   rev,
+		dir:   w.dir,
+		hero:  hero,
+		paths: make(map[string]string, len(w.all)),
+		list:  make([]remoteWall, 0, len(w.all)),
 	}
 	for _, p := range w.all {
 		name := filepath.Base(p)
 		src := w.sources[name]
 		s.paths[name] = p
-		if src != "" {
-			s.sources[name] = src
-		}
 		sampleOnly := src != "" && isSampleOnly != nil && isSampleOnly(src)
 		s.list = append(s.list, remoteWall{Name: name, Source: tildify(src), SampleOnly: sampleOnly})
 	}
@@ -171,7 +166,7 @@ func (rs *remoteServer) handleWalls(w http.ResponseWriter, r *http.Request, _ st
 	if s.etag != "" {
 		w.Header().Set("ETag", s.etag)
 		w.Header().Set("Cache-Control", "no-cache")
-		if r.Header.Get("If-None-Match") == s.etag {
+		if etagMatches(r.Header.Get("If-None-Match"), s.etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -268,18 +263,7 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 				data := buf.Bytes()
 				if cached && cacheFile != "" {
 					// 直接落盘已编码好的 JPEG 字节，避免二次编码
-					if os.MkdirAll(filepath.Dir(cacheFile), 0o755) == nil {
-						if tmp, err := os.CreateTemp(filepath.Dir(cacheFile), ".tmp-*"); err == nil {
-							_, werr := tmp.Write(data)
-							if tmp.Close() == nil && werr == nil {
-								if os.Rename(tmp.Name(), cacheFile) != nil {
-									_ = os.Remove(tmp.Name())
-								}
-							} else {
-								_ = os.Remove(tmp.Name())
-							}
-						}
-					}
+					writeThumbCacheBytes(cacheFile, data)
 				}
 				fl.data, fl.ok = data, true
 			}()

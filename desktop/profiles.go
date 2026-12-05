@@ -128,7 +128,7 @@ func (a *app) profilesGroup(c *ui.Context) {
 							_ = a.applyProfile(p.Name)
 						})
 					}
-					iconButton(c, iconShuffle, "换一批", false).
+					iconButton(c, iconShuffle, "换一批").
 						Tooltip("切换到「" + p.Name + "」并立即换一批壁纸").
 						OnClick(func() { a.switchProfileAndRun(p.Name, false) })
 					ui.Button(c, "").Label("删除方案 " + p.Name).Tooltip("删除方案「" + p.Name + "」").

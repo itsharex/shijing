@@ -14,8 +14,8 @@ import (
 
 // canRun 是「换一批壁纸」能不能点：没在运行、图库不为空、不是所有目录都没挂载、设了壁纸文件夹。
 func (a *app) canRun() bool {
-	dirs := a.allDirs()
-	return !a.running && len(dirs) > 0 && a.unmountedCount() < len(dirs) && strings.TrimSpace(a.cfg.DestDir) != ""
+	total := a.dirCount()
+	return !a.running && total > 0 && a.unmountedCount() < total && strings.TrimSpace(a.cfg.DestDir) != ""
 }
 
 // requestRun 是「换一批壁纸」按钮和 ⌘R：会删除原图时先确认，再开始运行。

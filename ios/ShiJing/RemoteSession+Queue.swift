@@ -16,9 +16,10 @@ extension RemoteSession {
     var queuedDeletes: [OfflineAction] { queued.filter { $0.kind == .delete } }
 
     /// 撤销按钮显示的名字：在线时是电脑上最近一次移出；离线时是手机上最近一条还没补上的「移出」。
+    /// 在线时读低频切片 `serverUndoName` 而非整份 `state`，避免概览页在运行期订阅高频 SSE 进度。
     var undoName: String? {
         if offline { return queued.last { $0.kind == .remove }?.name }
-        return state?.undoName
+        return serverUndoName
     }
 
     #if DEBUG
@@ -124,7 +125,7 @@ extension RemoteSession {
                 case .exclude:
                     var moved = false
                     var excluded = false
-                    if walls.contains(where: { $0.name == act.name }) {
+                    if wall(named: act.name) != nil {
                         do {
                             // 和在线时一样：从壁纸文件夹移出，并加进不再选
                             state = try await client().removeWallpaper(act.name, exclude: true)
@@ -207,7 +208,7 @@ extension RemoteSession {
     /// 那张已经不在这一批里的：接口只能按壁纸名删，没法再删图库里的原图，只能告诉用户去电脑上删。
     /// `refresh` 为 false 时先不拉列表（批量确认时外面已经拉过一次）。
     @discardableResult
-    func confirmQueuedDelete(_ a: OfflineAction, refresh: Bool = true) async -> QueuedDeleteResult {
+    func confirmQueuedDelete(_ a: OfflineAction, refresh: Bool = true, records: Bool = true, save: Bool = true) async -> QueuedDeleteResult {
         guard connection == .live, a.kind == .delete,
               queued.contains(where: { $0.id == a.id }) else { return .cancelled }
         guard !blockedByRun() else { return .queued }
@@ -217,24 +218,24 @@ extension RemoteSession {
             return .queued
         }
         guard queued.contains(where: { $0.id == a.id }) else { return .cancelled } // 拉列表期间被取消
-        guard walls.contains(where: { $0.name == a.name }) else {
+        guard wall(named: a.name) != nil else {
             removeQueued(a.id)
             actionError = "「\(a.name)」已不在当前批次中，原图未删除，如需删除请在电脑端操作。"
             return .expired
         }
-        let before = state?.pending ?? 0
+        let before = pendingCount
         do {
             let s = try await client().deleteOriginal(a.name)
             state = s
             removeQueued(a.id)
             walls.removeAll { $0.name == a.name }
-            remember(wallsChanged: true)
+            if save { remember(wallsChanged: true) }
             if (s.pending ?? 0) > before {
                 showNotice("图库未连接，本次删除已排队")
             } else {
                 showNotice("已删除原图：\(a.name)")
             }
-            Task { await refreshRecordsCache() }
+            if records { Task { await refreshRecordsCache() } }
             if refresh { await refreshWalls() }
             return .deleted
         } catch APIError.server(_, let msg) where msg.contains("正在换壁纸") {
@@ -266,7 +267,7 @@ extension RemoteSession {
         }
         var deleted = 0, expired = 0, left = 0
         for a in items {
-            switch await confirmQueuedDelete(a, refresh: false) {
+            switch await confirmQueuedDelete(a, refresh: false, records: false, save: false) {
             case .deleted: deleted += 1
             case .expired: expired += 1
             case .queued: left += 1
@@ -275,12 +276,13 @@ extension RemoteSession {
             if connection != .live { break } // 断了就停，剩下的留着
         }
         guard deleted > 0 || expired > 0 else { return }
+        if deleted > 0 { remember(wallsChanged: true) }
         await refreshWalls() // 批量删完把列表、walls_rev 和电脑对齐
         var msg = "已删除 \(deleted) 张原图"
         if expired > 0 { msg += "，\(expired) 张已不在这一批，跳过" }
         if left > 0 { msg += "，\(left) 张先留着" }
         showNotice(msg)
-        Task { await refreshRecordsCache() }
+        if deleted > 0 { Task { await refreshRecordsCache() } }
     }
 
     private func removeQueued(_ id: UUID) {

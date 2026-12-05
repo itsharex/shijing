@@ -434,21 +434,8 @@ struct SettingsPage: View {
         if let items, !items.isEmpty {
             Section {
                 ForEach(items) { it in
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock").foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(it.wall ?? it.name).font(.subheadline)
-                            Text(it.display).font(.footnote).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
-                            if it.at > 0 {
-                                Text(it.date, format: .dateTime.month().day().hour().minute())
-                                    .font(.caption2).foregroundStyle(.tertiary)
-                            }
-                        }
-                        Spacer()
-                        Button("取消") { Task { await session.cancelPending(it) } }
-                            .buttonStyle(.borderless)
-                            .disabled(session.offline)
+                    PendingItemRow(item: it, offline: session.offline) {
+                        Task { await session.cancelPending(it) }
                     }
                 }
                 if items.count > 1 {
@@ -458,12 +445,7 @@ struct SettingsPage: View {
             } header: {
                 HelpHeader("待删除（\(items.count)）", "图库未连接时请求删除的原图将在电脑端排队，图库重连后自动删除。\n取消后图库原图保留，本地壁纸文件夹中的副本保持移出状态。")
             }
-            .confirmationDialog("取消全部 \(items.count) 项排队删除？", isPresented: $confirmCancelAllPending, titleVisibility: .visible) {
-                Button("全部取消", role: .destructive) { Task { await session.cancelAllPending() } }
-                Button("返回", role: .cancel) {}
-            } message: {
-                Text("取消后这些原图都会保留在图库里，不再等待删除。")
-            }
+            .cancelAllPendingDialog(count: items.count, isPresented: $confirmCancelAllPending, session: session)
         }
     }
 

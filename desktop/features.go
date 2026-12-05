@@ -265,6 +265,20 @@ func pathInDir(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+"/")
 }
 
+// longestMatchingDirLen 返回 dirs 中包含规范路径 p 的最深目录长度（dirs 已规范化时 norm=false）。
+func longestMatchingDirLen(p string, dirs []string, normalize bool) int {
+	best := 0
+	for _, d := range dirs {
+		if normalize {
+			d = mountKey(d)
+		}
+		if pathInDir(p, d) && len(d) > best {
+			best = len(d)
+		}
+	}
+	return best
+}
+
 // isSampleOnlyMatcher 预规范化当前配置里的图库目录，供批量检查整批壁纸时复用，避免 O(N×D) 重复 ExpandUser/Clean。
 func (a *app) isSampleOnlyMatcher() func(string) bool {
 	if len(a.cfg.SampleOnlyDirs) == 0 {
@@ -278,25 +292,13 @@ func (a *app) isSampleOnlyMatcher() func(string) bool {
 	for i, raw := range a.cfg.FilterAndSampleDirs {
 		filterDirs[i] = mountKey(raw)
 	}
-	longest := func(p string, dirs []string) int {
-		best := 0
-		for _, d := range dirs {
-			if pathInDir(p, d) && len(d) > best {
-				best = len(d)
-			}
-		}
-		return best
-	}
 	return func(src string) bool {
 		if src == "" {
 			return false
 		}
 		p := mountKey(src)
-		sampleLen := longest(p, sampleDirs)
-		if sampleLen == 0 {
-			return false
-		}
-		return sampleLen >= longest(p, filterDirs)
+		sampleLen := longestMatchingDirLen(p, sampleDirs, false)
+		return sampleLen > 0 && sampleLen >= longestMatchingDirLen(p, filterDirs, false)
 	}
 }
 
@@ -307,21 +309,8 @@ func (a *app) isSampleOnlySource(src string) bool {
 		return false
 	}
 	p := mountKey(src)
-	longest := func(dirs []string) int {
-		best := 0
-		for _, raw := range dirs {
-			d := mountKey(raw)
-			if pathInDir(p, d) && len(d) > best {
-				best = len(d)
-			}
-		}
-		return best
-	}
-	sampleLen := longest(a.cfg.SampleOnlyDirs)
-	if sampleLen == 0 {
-		return false
-	}
-	return sampleLen >= longest(a.cfg.FilterAndSampleDirs)
+	sampleLen := longestMatchingDirLen(p, a.cfg.SampleOnlyDirs, true)
+	return sampleLen > 0 && sampleLen >= longestMatchingDirLen(p, a.cfg.FilterAndSampleDirs, true)
 }
 
 // wallDeletable 判断这张壁纸是否允许删除原图：需要有原图记录，且原图不在「仅采样」目录中。
@@ -487,6 +476,12 @@ func (a *app) dropWall(wall string) {
 	w.invalidateRev()
 	delete(w.thumbs, wall)
 	delete(w.browse, wall)
+	delete(a.big, wall)
+	for i := range a.slideSlots {
+		if a.slideSlots[i] == wall {
+			a.slideSlots[i] = ""
+		}
+	}
 	if wall == w.slidePath {
 		w.slide, w.slideBlur, w.slidePath = nil, nil, "" // 轮播显示的是这张：退回 hero，下一轮接着往后换
 	}
@@ -497,6 +492,9 @@ func (a *app) dropWall(wall string) {
 		w.heroBlur = nil
 		w.heroPath = ""
 		a.reloadHero()
+	}
+	if a.slideOpen && len(w.all) == 0 {
+		a.closeSlideshow(true)
 	}
 	if a.preview {
 		// 停在原位置，看到的就是下一张

@@ -121,7 +121,7 @@ func (a *app) view(c *ui.Context) {
 			if !vibrant {
 				side.Background(sidebarBg(t))
 			}
-			side.Children(func() { a.sidebar(c, vibrant) })
+			side.Children(func() { a.sidebar(c) })
 			ui.Box(c).Width(1).Background(hairline(t))
 
 			ui.Column(c).Grow(1).MinWidth(0).Background(pageBg(t)).Children(func() {
@@ -451,13 +451,9 @@ func (a *app) glassSidebar(c *ui.Context) {
 	}
 }
 
-func (a *app) sidebar(c *ui.Context, vibrant bool) {
+func (a *app) sidebar(c *ui.Context) {
 	t := c.Theme()
 	ui.Box(c).Height(a.sidebarTopSpace(c)).Shrink(0).DragWindow()
-	listPad := []float32{0, 8}
-	if a.liquidGlassSidebar {
-		listPad = []float32{0, 10, 10, 10}
-	}
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 14, 14, 18).DragWindow().Children(func() {
 		if appIcon != nil {
 			ui.Image(c, appIcon).Size(34, 34)
@@ -479,29 +475,15 @@ func (a *app) sidebar(c *ui.Context, vibrant bool) {
 		}
 	})
 
+	entries := a.navEntries(c, t)
 	list := ui.Sidebar(c, &a.page, func() {
-		ui.SidebarItem(c, pageOverview, iconHome, "概览")
-		ui.SidebarItem(c, pageWalls, iconGrid, "壁纸").Children(func() {
-			if n := len(a.walls.all); n > 0 {
-				ui.Badge(c, fmt.Sprint(n))
+		for _, it := range entries {
+			item := ui.SidebarItem(c, it.id, it.icon, it.label)
+			if it.badge != nil {
+				item.Children(it.badge)
 			}
-		})
-		ui.SidebarItem(c, pageLibrary, iconFolder, "图库").Children(func() {
-			if n := a.unmountedCount(); n > 0 {
-				ui.Badge(c, fmt.Sprintf("%d 未挂载", n)).Background(t.Warning).TextColor(ui.RGB(255, 255, 255))
-			} else {
-				ui.Badge(c, fmt.Sprint(a.dirCount()))
-			}
-		})
-		ui.SidebarItem(c, pageSettings, iconSliders, "设置")
-		ui.SidebarItem(c, pageDeleted, iconTrash, "删除记录").Children(func() {
-			if n := len(a.deleteRecords()); n > 0 {
-				ui.Badge(c, humanCount(n))
-			}
-		})
-		ui.SidebarItem(c, pageKeys, iconKeyboard, "快捷键")
-		ui.SidebarItem(c, pageAbout, iconInfo, "关于")
-	}).Grow(1).Padding(listPad...).Label("页面")
+		}
+	}).Grow(1).Padding(0, 8).Label("页面")
 	list.Background(ui.Transparent)
 
 	// 设置是自动保存的（设置页标题下写着），平时不占地方；只在保存失败时提示

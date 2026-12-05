@@ -202,7 +202,7 @@ struct WallPreview: View {
         }
         .onChange(of: session.walls) { old, new in
             // 当前这张被移出了：停在原来的位置（就是下一张），删光了就关掉
-            guard !new.contains(where: { $0.name == current }) else { return }
+            guard session.wall(named: current) == nil else { return }
             if new.isEmpty {
                 dismiss()
                 return
@@ -214,7 +214,7 @@ struct WallPreview: View {
         // 关掉预览：记住操作列表是开着还是收着，下次打开还是这个样子
         .onDisappear { UserDefaults.standard.set(showsInfo, forKey: Self.infoOpenKey) }
         .onAppear(perform: demoOpenDialogs)
-        .task(id: "\(current)|\(session.offline)|\(ImageStore.shared.prefetchOriginalDone)") {
+        .task(id: "\(current)|\(session.offline)") {
             guard session.offline else {
                 hasCachedOriginal = false
                 return

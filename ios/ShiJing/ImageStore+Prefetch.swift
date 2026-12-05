@@ -133,19 +133,25 @@ extension ImageStore {
                     _ = addNext()
                 }
             }
-            if g == gen {
+            if g == gen, !Task.isCancelled {
                 if !hitLimit { completedPrefetchKey = batchKey }
                 prefetching = false
             }
         }
     }
 
-    /// 暂停后台缓存（设置页）。再点「补齐」会重新排队，已经存下的会跳过。
-    func pausePrefetch() {
+    /// 中止当前预取任务并递增代数，防止旧任务在收尾瞬间把 `completedPrefetchKey` 写脏。
+    func stopPrefetchTask() {
         task?.cancel()
         task = nil
-        completedPrefetchKey = nil
+        gen &+= 1
         prefetching = false
+    }
+
+    /// 暂停后台缓存（设置页）。再点「补齐」会重新排队，已经存下的会跳过。
+    func pausePrefetch() {
+        stopPrefetchTask()
+        completedPrefetchKey = nil
         prefetchPaused = true
     }
 
@@ -164,18 +170,14 @@ extension ImageStore {
 
     /// 进入离线模式或切换 Mac：停掉这一轮缓存。和「暂停」不同，退出离线模式、重新连上后会自动接着补。
     func cancelPrefetch() {
-        task?.cancel()
-        task = nil
-        prefetching = false
+        stopPrefetchTask()
         prefetchHitLimit = false
     }
 
     /// 换了一批：先停掉下载中的任务（别让属于上一批的图写进来），由调用方接着 `keepOnly`。
     func stopForNewBatch() {
-        task?.cancel()
-        task = nil
+        stopPrefetchTask()
         completedPrefetchKey = nil
-        prefetching = false
     }
 
     /// 下载一张存到磁盘；已经有了就不动。返回写下的字节数，以及需要中止本轮缓存的错误

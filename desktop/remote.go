@@ -150,8 +150,9 @@ func (rs *remoteServer) clock() time.Time {
 
 // ── 服务启停 ──────────────────────────────────────────────────────────────
 
-// setEnabled 由界面每帧调用（主线程），只在值变化时启动或关闭服务。
-func (rs *remoteServer) setEnabled(on bool) {
+// setEnabled 由界面每帧调用（主线程），只在值变化时启动或关闭服务；
+// 首次由关切开时会在 listen 之前调 beforeStart 发布初始快照，避免监听失败后每帧重复序列化。
+func (rs *remoteServer) setEnabled(on bool, beforeStart func()) {
 	rs.mu.Lock()
 	if on == rs.enabled {
 		rs.mu.Unlock()
@@ -160,6 +161,9 @@ func (rs *remoteServer) setEnabled(on bool) {
 	rs.enabled = on
 	rs.mu.Unlock()
 	if on {
+		if beforeStart != nil {
+			beforeStart()
+		}
 		rs.start()
 	} else {
 		rs.stop()
@@ -242,7 +246,6 @@ func (rs *remoteServer) renameDevice(old, name string) (string, bool) {
 	rs.devices[i].Name = name
 	rs.saveDevicesLocked()
 	rs.mu.Unlock()
-	rs.redraw()
 	return name, true
 }
 
@@ -387,7 +390,11 @@ func (rs *remoteServer) onMain(fn func()) bool {
 }
 
 // redraw 让界面重画一帧（设备上下线、配对请求来了），并重新发布快照。
-func (rs *remoteServer) redraw() { rs.a.update(func() {}) }
+func (rs *remoteServer) redraw() {
+	if rs.a.update != nil {
+		rs.a.update(func() {})
+	}
+}
 
 // ── HTTP 路由与 SSE ───────────────────────────────────────────────────────
 

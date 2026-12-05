@@ -105,7 +105,7 @@ struct LibraryDirsView: View {
 
     var body: some View {
         Group {
-            if let dirs = session.state?.dirs {
+            if let dirs = session.settingsSlice?.dirs {
                 List {
                     if session.offline {
                         Section {

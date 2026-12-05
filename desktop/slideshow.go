@@ -151,12 +151,13 @@ func (a *app) closeSlideshow(restoreFS bool) {
 }
 
 // openPreviewFromSlideshow 退出幻灯片并直接跳转到当前这张图的常规大图预览（用于整理）。
+// 先置位常规预览再关闭幻灯片，保留已解码的大图缓存 a.big，避免跳转瞬间重新从磁盘解码。
 func (a *app) openPreviewFromSlideshow() {
 	wall := a.slidePath
-	a.closeSlideshow(true)
 	if wall != "" {
 		a.openPreviewOf(wall)
 	}
+	a.closeSlideshow(true)
 }
 
 // syncSlideKeepAwake 根据幻灯片播放状态同步显示器防息屏。

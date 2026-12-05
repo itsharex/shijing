@@ -146,7 +146,7 @@ func (a *app) deletedPage(c *ui.Context) {
 	recs := a.deleteRecords()
 	head := ui.Column(c).Gap(22).Children(func() {
 		pageHeader(c, "删除记录", "筛选和手动删除的原图都记在这里。删除不可撤销，需要恢复时按路径到备份里找。", func() {
-			iconButton(c, iconExternal, "显示日志文件", false).OnClick(func() { a.openPath(filepath.Dir(a.paths.DeleteLog)) })
+			iconButton(c, iconExternal, "显示日志文件").OnClick(func() { a.openPath(filepath.Dir(a.paths.DeleteLog)) })
 		})
 		if len(recs) == 0 {
 			return

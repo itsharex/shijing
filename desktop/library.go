@@ -11,7 +11,7 @@ import (
 
 func (a *app) libraryPage(c *ui.Context) {
 	pageHeader(c, "图库", "", func() {
-		iconButton(c, iconRefresh, "重新检查挂载", false).OnClick(a.checkMounts)
+		iconButton(c, iconRefresh, "重新检查挂载").OnClick(a.checkMounts)
 	})
 	a.columns(c, 26, func() {
 		a.dirSection(c, "filter", "筛选 + 采样", iconScissors,
@@ -65,9 +65,9 @@ func (a *app) dirSection(c *ui.Context, key, title string, icon *ui.SVG, desc st
 				if n > 1 {
 					remove = fmt.Sprintf("移除 %d 项", n)
 				}
-				iconButton(c, iconTrash, remove, false).Label(title + " 移除").OnClick(func() { a.removeChosen(p) })
+				iconButton(c, iconTrash, remove).Label(title + " 移除").OnClick(func() { a.removeChosen(p) })
 			}
-			iconButton(c, iconPlus, "添加目录…", false).Label(title + " 添加").OnClick(func() { a.addDir(p) })
+			iconButton(c, iconPlus, "添加目录…").Label(title + " 添加").OnClick(func() { a.addDir(p) })
 		})
 		// 共同的上级目录单独一行、不折行：拼进说明文字里，长路径会在中间断开
 		if parent != "" && len(dirs) > 1 {

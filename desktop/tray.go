@@ -142,15 +142,15 @@ func (a *app) trayStatus() []string {
 		}
 		out = append(out, line)
 	}
-	dirs := a.allDirs()
+	total := a.dirCount()
 	switch n := a.unmountedCount(); {
-	case len(dirs) == 0:
+	case total == 0:
 		out = append(out, "图库：未添加目录")
 	case n == 0 && a.checkingMounts():
-		out = append(out, fmt.Sprintf("图库：%d 个目录 · 正在检查", len(dirs)))
+		out = append(out, fmt.Sprintf("图库：%d 个目录 · 正在检查", total))
 	case n == 0:
-		out = append(out, fmt.Sprintf("图库：%d 个目录已连接", len(dirs)))
-	case n == len(dirs):
+		out = append(out, fmt.Sprintf("图库：%d 个目录已连接", total))
+	case n == total:
 		out = append(out, "图库：目录均未连接")
 	default:
 		out = append(out, fmt.Sprintf("图库：%d 个目录未连接", n))

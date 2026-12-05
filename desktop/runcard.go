@@ -173,7 +173,7 @@ func (a *app) runningCard(c *ui.Context) {
 					ui.Button(c, "正在停止…").Disabled(true).
 						Tooltip("正在复制的几张会先复制完；筛选会在当前文件夹检查完后停下")
 				} else {
-					iconButton(c, iconStop, "停止", false).Tooltip(withKey("停止这次运行", a.keyLabel("stop"))).OnClick(a.stopRun)
+					iconButton(c, iconStop, "停止").Tooltip(withKey("停止这次运行", a.keyLabel("stop"))).OnClick(a.stopRun)
 				}
 			})
 			ui.Progress(c, value).Label(label)

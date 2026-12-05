@@ -93,9 +93,4 @@ final class Discovery {
     nonisolated static func resolve(_ endpoint: NWEndpoint, timeout: TimeInterval = 8) async throws -> MacAddress {
         try await MacRelocator.resolve(endpoint, timeout: timeout)
     }
-
-    /// 按服务名重新解析（兼容旧调用）。
-    nonisolated static func resolve(serviceName: String) async throws -> MacAddress {
-        try await MacRelocator.resolve(.service(name: serviceName, type: serviceType, domain: "local.", interface: nil))
-    }
 }

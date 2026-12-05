@@ -107,7 +107,6 @@ struct OfflineCacheSection: View {
             }
             .onAppear {
                 isVisible = true
-                if tabActive { refresh(fullScan: true) }
             }
             .onChange(of: session.wallsRev) { _, _ in
                 if isVisible && tabActive { refresh(fullScan: false) }
@@ -115,12 +114,12 @@ struct OfflineCacheSection: View {
             .onChange(of: store.prefetching) { _, running in
                 if !running, isVisible && tabActive { refresh(fullScan: false) }
             }
-            .onChange(of: store.prefetchDone) { _, _ in
-                // 存的过程中不用每张都数一遍文件，隔一阵更新一次；仅页面当前可见时刷新
-                if isVisible && tabActive && store.prefetchDone % 20 == 0 { refresh(fullScan: false) }
+            .onChange(of: store.prefetchDone) { _, new in
+                // 存的过程中不用每张都数一遍文件，隔一阵更新一次；清零或重置为 0 时不触发额外扫描
+                if isVisible && tabActive && new > 0 && new % 20 == 0 { refresh(fullScan: false) }
             }
-            .onChange(of: store.prefetchOriginalDone) { _, _ in
-                if isVisible && tabActive && store.prefetchOriginalDone % 20 == 0 { refresh(fullScan: false) }
+            .onChange(of: store.prefetchOriginalDone) { _, new in
+                if isVisible && tabActive && new > 0 && new % 20 == 0 { refresh(fullScan: false) }
             }
             .onDisappear {
                 isVisible = false

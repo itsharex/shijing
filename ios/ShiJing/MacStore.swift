@@ -38,8 +38,6 @@ final class MacStore {
 
     var selected: SavedMac? { macs.first { $0.id == selectedID } }
 
-    func mac(serviceName: String) -> SavedMac? { macs.first { $0.serviceName == serviceName } }
-
     /// 判断局域网里发现的 Mac 是否已经配对过：优先按 serverID 匹配，无 serverID 时退回 serviceName。
     func isPaired(serverID: String?, serviceName: String) -> Bool {
         if let serverID, !serverID.isEmpty, macs.contains(where: { $0.serverID == serverID }) {

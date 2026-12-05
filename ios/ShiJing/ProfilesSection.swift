@@ -32,18 +32,6 @@ struct ProfilesSection: View {
         self.showHelpHeader = showHelpHeader
     }
 
-    init(session: RemoteSession, state: RemoteState, showHelpHeader: Bool = false) {
-        self.init(
-            session: session,
-            profiles: state.profiles,
-            activeProfile: state.activeProfile,
-            activeProfileModified: state.activeProfileModified,
-            presets: state.settings?.minPresets,
-            running: state.running,
-            showHelpHeader: showHelpHeader
-        )
-    }
-
     private var disabled: Bool { running || session.offline || session.busy || session.savingSettings }
 
     var body: some View {

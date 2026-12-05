@@ -19,7 +19,7 @@ func (a *app) keysPage(c *ui.Context) {
 	a.recordKey(c)
 	changed := len(a.cfg.Shortcuts) > 0
 	pageHeader(c, "快捷键", "点击右侧按钮后，按下新的组合键即可修改。", func() {
-		iconButton(c, iconRotateCcw, "全部恢复默认", false).Disabled(!changed).OnClick(func() {
+		iconButton(c, iconRotateCcw, "全部恢复默认").Disabled(!changed).OnClick(func() {
 			a.cfg.Shortcuts = nil
 			a.recording, a.keyErr = "", ""
 			a.syncMenuKeys()

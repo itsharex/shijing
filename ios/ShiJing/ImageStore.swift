@@ -196,29 +196,36 @@ final class ImageStore {
                 var original: URL?
                 var originalWidth = 0
                 let offline = session.offline
-                if demo {
-                    data = nil
-                } else if let d = await Task.detached(priority: .userInitiated, operation: { Self.readDisk(macID, name, kind) }).value {
-                    data = d
-                } else if let w = (offline || kind == .image) ? kind.targetWidth : nil,
-                          let f = ImageStore.cachedOriginal(macID: macID, name: name) {
-                    // 手机上存过这张的原图：大图不用再下载（离线时缩略图、横幅也拿原图缩）。
-                    // 在线时网格的缩略图还是照常下载，一张才几十 KB，从几十 MB 的原图现缩反而拖慢滚动
-                    original = f
-                    originalWidth = w
-                } else if offline || session.offline {
-                    data = nil // 连不上电脑或排队期间已断开：只认磁盘上缓存过的
-                } else if let client = try? session.client() {
-                    do {
-                        let d = try await client.imageData(name, kind: kind)
-                        data = d
-                        if !Task.isCancelled {
-                            // 后台异步写盘，与 .userInitiated 解码并行，不阻塞图片上屏
-                            Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }
+                if !demo {
+                    let fallbackWidth = (offline || kind == .image) ? kind.targetWidth : nil
+                    let local = await Task.detached(priority: .userInitiated) { () -> (Data?, URL?) in
+                        if let d = Self.readDisk(macID, name, kind) { return (d, nil) }
+                        if fallbackWidth != nil, let f = Self.cachedOriginal(macID: macID, name: name) {
+                            return (nil, f)
                         }
-                    } catch {
-                        // 连不上电脑或令牌已失效：同步连接状态（离线 / 未配对），避免后续图片静默失败或逐张超时
-                        session.handleRequestError(error, showMessage: false)
+                        return (nil, nil)
+                    }.value
+                    if let d = local.0 {
+                        data = d
+                    } else if let f = local.1, let w = fallbackWidth {
+                        // 手机上存过这张的原图：大图不用再下载（离线时缩略图、横幅也拿原图缩）。
+                        // 在线时网格的缩略图还是照常下载，一张才几十 KB，从几十 MB 的原图现缩反而拖慢滚动
+                        original = f
+                        originalWidth = w
+                    } else if offline || session.offline {
+                        data = nil // 连不上电脑或排队期间已断开：只认磁盘上缓存过的
+                    } else if let client = try? session.client() {
+                        do {
+                            let d = try await client.imageData(name, kind: kind)
+                            data = d
+                            if !Task.isCancelled {
+                                // 后台异步写盘，与 .userInitiated 解码并行，不阻塞图片上屏
+                                Task.detached(priority: .utility) { Self.writeDisk(macID, name, kind, d) }
+                            }
+                        } catch {
+                            // 连不上电脑或令牌已失效：同步连接状态（离线 / 未配对），避免后续图片静默失败或逐张超时
+                            session.handleRequestError(error, showMessage: false)
+                        }
                     }
                 }
                 if Task.isCancelled { return nil }

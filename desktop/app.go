@@ -181,7 +181,6 @@ type app struct {
 	wallSel        map[string]bool // 壁纸页勾选的壁纸
 	wallGrid       ui.GridState    // 壁纸页网格的滚动位置：GridView 只建看得见的行
 	wallHeadH      float32         // 壁纸页头部（标题 + 筛选条）的高度，上一帧量到的
-	wallBarH       float32         // 选择操作条的高度，上一帧量到的
 	wallFilterKey  string          // 上次的筛选条件；变了就把网格滚回顶部
 	previewState                   // 大图预览（preview.go、undo.go）
 	slideshowState                 // 幻灯片模式（slideshow.go）

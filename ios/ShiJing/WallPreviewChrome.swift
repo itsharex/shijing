@@ -100,16 +100,16 @@ extension WallPreview {
     private func undoButton(_ name: String, size: CGFloat = 44) -> some View {
         circleButton("arrow.uturn.backward", label: "撤销移出 \(name)", size: size) {
             Task {
-                if let n = await session.undoRemove(), walls.contains(where: { $0.name == n }) { go(to: n) }
+                if let n = await session.undoRemove(), session.wall(named: n) != nil { go(to: n) }
             }
         }
-        .disabled(session.acting != nil || (!session.offline && session.state?.running == true))
+        .disabled(session.acting != nil || (!session.offline && session.isRunning))
     }
 
     /// 宽屏竖屏时顶栏右边这一组（照系统相册）：分享、一块玻璃里三个整理操作、红色的删除。
     private func topActions(_ w: Wallpaper) -> some View {
         HStack(spacing: 8) {
-            ShareOriginalButton(session: session, wall: w, glass: true, size: topButtonSize)
+            ShareOriginalButton(session: session, wall: w, glass: true, size: topButtonSize, hasCachedOriginal: hasCachedOriginal)
             actionPill(w, size: topPillSize)
             if w.canDeleteOriginal {
                 actionCircle(.delete, w, size: topButtonSize)
@@ -160,7 +160,7 @@ extension WallPreview {
             VStack(spacing: tight ? 6 : 8) {
                 if let undo = session.undoName { undoButton(undo, size: button) }
                 circleButton("xmark", label: "关闭", size: button) { dismiss() }
-                ShareOriginalButton(session: session, wall: w, glass: true, size: button)
+                ShareOriginalButton(session: session, wall: w, glass: true, size: button, hasCachedOriginal: hasCachedOriginal)
                 actionPill(w, vertical: true, size: pill)
                 if w.canDeleteOriginal {
                     actionCircle(.delete, w, size: button)
@@ -252,7 +252,7 @@ extension WallPreview {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if session.state?.running == true {
+            if session.isRunning {
                 Label("正在更换壁纸，等更换完成后再整理", systemImage: "hourglass")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -278,7 +278,7 @@ extension WallPreview {
     /// 不可删除原图时右侧用同宽透明占位，让中间的玻璃胶囊继续居中。不写文字，只说给 VoiceOver 听。
     private func actionRow(_ w: Wallpaper) -> some View {
         HStack(spacing: 0) {
-            ShareOriginalButton(session: session, wall: w, glass: true, size: 44)
+            ShareOriginalButton(session: session, wall: w, glass: true, size: 44, hasCachedOriginal: hasCachedOriginal)
             Spacer(minLength: 12)
             actionPill(w)
             Spacer(minLength: 12)

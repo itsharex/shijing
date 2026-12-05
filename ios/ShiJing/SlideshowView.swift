@@ -67,7 +67,7 @@ struct SlideshowView: View {
         activeList.firstIndex(of: current) ?? 0
     }
     var currentWall: Wallpaper? {
-        walls.first { $0.name == current } ?? walls.first
+        session.wall(named: current) ?? walls.first
     }
     private var layoutSize: CGSize {
         windowSize != .zero ? windowSize : canvasSize
@@ -121,7 +121,7 @@ struct SlideshowView: View {
                 ZStack {
                     Color.black
                     if let img = shownImage {
-                        platformImageView(img)
+                        Image(platformImage: img)
                             .resizable()
                             .aspectRatio(contentMode: shouldFill ? .fill : .fit)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -406,14 +406,6 @@ struct SlideshowView: View {
     private func setIdleTimerDisabled(_ disabled: Bool) {
         #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = disabled
-        #endif
-    }
-
-    private func platformImageView(_ img: PlatformImage) -> Image {
-        #if os(iOS)
-        Image(uiImage: img)
-        #else
-        Image(nsImage: img)
         #endif
     }
 }

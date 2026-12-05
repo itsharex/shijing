@@ -28,6 +28,14 @@ func (rs *remoteServer) handleRun(w http.ResponseWriter, r *http.Request, dev st
 	if !rs.onMainOrFail(w, func() { dirs = rs.a.allDirs() }) {
 		return
 	}
+	if !rs.probeAndRun(w, dirs, dev, body.Delete) {
+		return
+	}
+	rs.writeSnapshot(w)
+}
+
+// probeAndRun 并行探测全部图库目录挂载状态后回主线程更新并启动换一批；失败时直接写入 HTTP 错误并返回 false。
+func (rs *remoteServer) probeAndRun(w http.ResponseWriter, dirs []string, dev string, allowDelete bool) bool {
 	states := make([]mountState, len(dirs))
 	var wg sync.WaitGroup
 	for i, d := range dirs {
@@ -40,15 +48,15 @@ func (rs *remoteServer) handleRun(w http.ResponseWriter, r *http.Request, dev st
 		for i, d := range dirs {
 			rs.a.setMountState(d, states[i])
 		}
-		runErr = rs.a.remoteRun(dev, body.Delete)
+		runErr = rs.a.remoteRun(dev, allowDelete)
 	}) {
-		return
+		return false
 	}
 	if runErr != nil {
 		writeErr(w, http.StatusConflict, runErr.Error())
-		return
+		return false
 	}
-	rs.writeSnapshot(w)
+	return true
 }
 
 func (rs *remoteServer) handleStop(w http.ResponseWriter, r *http.Request, dev string) {
@@ -260,7 +268,7 @@ func (a *app) remoteSnapshot() remoteState {
 		p := a.prog
 		s.Stage = stageIDs[p.stage]
 		s.Done, s.Total = p.done, p.total
-		if p.total > 0 && (p.stage == 0 || p.stage == 2) {
+		if p.total > 0 && (p.stage == core.StageFilter || p.stage == core.StageCopy) {
 			s.Fraction = float64(p.done) / float64(p.total)
 		}
 		s.Label = a.progressLabel()
@@ -435,17 +443,17 @@ func (a *app) publishRemote() {
 	if a.remote == nil {
 		return
 	}
-	// 首次开启服务前先写入初始快照与壁纸列表，避免刚监听时的短窗口内 /api/state 与 /api/events 返回空数据。
+	// 仅在由关切开的瞬间于 listen 前写入初始快照与壁纸列表，避免刚监听时的短窗口返回空数据，
+	// 也不会在监听失败后每帧重复构造并序列化完整快照。
 	prepublished := false
-	if a.cfg.RemoteEnabled && !a.remotePublished {
+	a.remote.setEnabled(a.cfg.RemoteEnabled, func() {
 		snap := a.remoteSnapshot()
 		a.remote.publishWalls(snap.WallsRev, &a.walls, a.isSampleOnlyMatcher())
 		if data, err := json.Marshal(snap); err == nil {
 			a.remote.publish(data)
 			prepublished = true
 		}
-	}
-	a.remote.setEnabled(a.cfg.RemoteEnabled)
+	})
 	port, _ := a.remote.status()
 	if port == 0 {
 		a.remotePublished = false

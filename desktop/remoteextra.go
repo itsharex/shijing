@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"desktop/core"
@@ -180,27 +179,8 @@ func (rs *remoteServer) handleProfileSwitch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if body.Run {
-		states := make([]mountState, len(dirs))
-		var wg sync.WaitGroup
-		for i, d := range dirs {
-			wg.Go(func() { states[i] = probeMount(rs.a.statDir, d) })
-		}
-		wg.Wait()
-
-		var runErr error
-		if !rs.onMainOrFail(w, func() {
-			for i, d := range dirs {
-				rs.a.setMountState(d, states[i])
-			}
-			runErr = rs.a.remoteRun(dev, body.Delete)
-		}) {
-			return
-		}
-		if runErr != nil {
-			writeErr(w, http.StatusConflict, runErr.Error())
-			return
-		}
+	if body.Run && !rs.probeAndRun(w, dirs, dev, body.Delete) {
+		return
 	}
 	rs.writeSnapshot(w)
 }

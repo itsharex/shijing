@@ -180,7 +180,6 @@ func selectedBg(selected bool, t *ui.Theme) ui.Color {
 // 不做批量删除原图，不可撤销的事一张一张来。
 func (a *app) wallsSelectionBar(c *ui.Context, list []string) {
 	if !a.wallSelecting {
-		a.wallBarH = 0
 		return
 	}
 	t := c.Theme()
@@ -216,7 +215,6 @@ func (a *app) wallsSelectionBar(c *ui.Context, list []string) {
 				a.removeSelectedWalls(true)
 			}
 		})
-		a.wallBarH = bar.LayoutBounds().H
 	})
 }
 

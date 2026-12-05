@@ -12,7 +12,7 @@ struct QueuedActionsView: View {
     private var deletes: [RemoteSession.OfflineAction] { session.queuedDeletes }
     private var others: [RemoteSession.OfflineAction] { session.queued.filter { $0.kind != .delete } }
     private var live: Bool { session.connection == .live }
-    private var busy: Bool { session.state?.running == true }
+    private var busy: Bool { session.isRunning }
 
     var body: some View {
         List {

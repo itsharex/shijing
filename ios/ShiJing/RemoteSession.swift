@@ -130,6 +130,7 @@ final class RemoteSession {
     var hasState = false
     var hasSettings = false
     var isRunning = false
+    var serverUndoName: String?
     var pendingCount = 0
     var excludedCount = -1
     var lastRunAt: Double = 0
@@ -189,6 +190,8 @@ final class RemoteSession {
         if hasSettings != nextHasSettings { hasSettings = nextHasSettings }
         let nextRunning = state?.running == true
         if isRunning != nextRunning { isRunning = nextRunning }
+        let nextUndo = state?.undoName
+        if serverUndoName != nextUndo { serverUndoName = nextUndo }
         let nextPending = state?.pending ?? 0
         if pendingCount != nextPending { pendingCount = nextPending }
         let nextExcluded = state?.excluded ?? -1
