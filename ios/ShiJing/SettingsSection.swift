@@ -8,10 +8,11 @@ struct SettingsPage: View {
     /// 每次张数的草稿：步进器连点时先改这里，停手 0.8 秒再发给电脑
     @State private var draftCount: Int?
     @State private var countTask: Task<Void, Never>?
-    /// 自定义分辨率的草稿：同上，攒一会儿再发
+    /// 自定义分辨率的草稿：同上，攒一会儿再发；customResolution 记住用户从预设切到「自定义」但还没点步进器的状态
     @State private var draftW: Int?
     @State private var draftH: Int?
     @State private var resTask: Task<Void, Never>?
+    @State private var customResolution = false
     /// 设置分三类：mac = 电脑上的拾景（遥控改的），phone = 这台手机（离线缓存等），about = 版本和签名
     @AppStorage("settingsGroup") private var groupRaw = "mac"
     /// 显示过的栏：没显示过的不构建内容（电脑状态每秒推一次，三页 List 不必一起重建）
@@ -56,6 +57,7 @@ struct SettingsPage: View {
         }
         .onDisappear {
             flushPendingEdits()
+            customResolution = false
         }
         .toolbar {
             if session.savingSettings {
@@ -360,11 +362,21 @@ struct SettingsPage: View {
     @ViewBuilder
     private func resolutionSection(_ set: RemoteSettings, disabled: Bool) -> some View {
         let presets = set.minPresets ?? []
+        let isCustom = customResolution || set.presetIndex == presets.count
         Section {
             Picker("最低分辨率", selection: Binding(
-                get: { set.presetIndex },
+                get: { isCustom ? presets.count : set.presetIndex },
                 set: { i in
+                    if i == presets.count {
+                        customResolution = true
+                        return
+                    }
                     guard i < presets.count else { return }
+                    customResolution = false
+                    resTask?.cancel()
+                    resTask = nil
+                    draftW = nil
+                    draftH = nil
                     let p = presets[i]
                     Task { await session.updateSettings(["min_width": p.w, "min_height": p.h]) }
                 }
@@ -376,7 +388,7 @@ struct SettingsPage: View {
                 Text("自定义").tag(presets.count)
             }
             .disabled(disabled)
-            if set.presetIndex == presets.count {
+            if isCustom {
                 Stepper(value: Binding(
                     get: { draftW ?? set.minWidth ?? 3840 },
                     set: { w in setResolution(w: w, h: draftH ?? set.minHeight ?? 2160) }

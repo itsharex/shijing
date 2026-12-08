@@ -254,12 +254,14 @@ struct SlideshowView: View {
         .persistentSystemOverlays(showHUD ? .automatic : .hidden)
         #endif
         .onAppear {
+            session.coverDepth += 1
             wallNames = session.walls.map(\.name)
             rebuildOrderIfNeeded(keeping: current)
             syncIdleTimer()
             hudToken += 1
         }
         .onDisappear {
+            session.coverDepth = max(0, session.coverDepth - 1)
             prefetchTask?.cancel()
             prefetchTask = nil
             setIdleTimerDisabled(false)

@@ -156,6 +156,8 @@ final class RemoteSession {
         didSet { rebuildWallIndex() }
     }
     @ObservationIgnored private var wallIndexMap: [String: Int] = [:]
+    /// 电脑端当前批次的完整文件名集合（包含手机端离线待确认删除的条目），供确认删除与重放时核对是否仍在当前批次
+    @ObservationIgnored var serverWallNames: Set<String> = []
     var wallsRev: String?
     /// 横幅图的文件名（桌面概览顶部那张）；旧版桌面端没给时用第一张
     var heroName: String?
@@ -187,6 +189,8 @@ final class RemoteSession {
     var openRequest: String?
     /// 一闪而过的提示（「已存到相册」），界面上显示两秒
     var notice: String?
+    /// 当前叠在主标签之上的全屏页面数（大图预览 / 幻灯片）：用于决定全局报错弹窗和提示气泡由哪一层承接，避免被全屏层遮挡吞掉
+    var coverDepth = 0
     /// 离线时点的「移出 / 不再选」，连上电脑后自动处理（存在 UserDefaults 里，按 Mac 分开）
     var queued: [OfflineAction] = []
     var flushing = false

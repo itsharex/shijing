@@ -183,16 +183,53 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 		imgs   []sourceImage
 		check  bool
 	}
+	type resolvedSrc struct {
+		raw      string
+		resolved string
+	}
+	var uniqueSources []resolvedSrc
+	seenSrc := map[string]bool{}
+	for _, src := range sources {
+		rs := resolvePath(src)
+		if seenSrc[rs] {
+			continue
+		}
+		seenSrc[rs] = true
+		uniqueSources = append(uniqueSources, resolvedSrc{raw: src, resolved: rs})
+	}
 	var scanned []dirScan
 	var checkIdxs []int
 	seen := 0
-	for _, src := range sources {
+	for _, item := range uniqueSources {
+		src := item.raw
 		if stopped() {
 			return imagePool{}
 		}
-		needCheck := filter[resolvePath(src)]
+		needCheck := filter[item.resolved]
+		// 严格嵌套在当前源目录下的其他源目录由各自条目负责遍历，避免同一子目录被扫描、采样两次。
+		var nested []string
+		for _, other := range uniqueSources {
+			if other.resolved != item.resolved && len(other.resolved) > len(item.resolved) && pathWithinDir(other.resolved, item.resolved) {
+				nested = append(nested, other.resolved)
+			}
+		}
+		var skipFn func(string) bool
+		if len(nested) > 0 {
+			skipFn = func(dir string) bool {
+				rd := resolvePath(dir)
+				for _, ns := range nested {
+					if pathWithinDir(rd, ns) {
+						return true
+					}
+				}
+				return false
+			}
+		}
 		if pre, ok := preScanned[src]; ok && !needCheck {
 			for _, pd := range pre {
+				if skipFn != nil && skipFn(pd.root) {
+					continue
+				}
 				seen++
 				if onDir != nil {
 					onDir(seen)
@@ -211,7 +248,7 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 		if st, err := os.Stat(src); err != nil || !st.IsDir() {
 			continue
 		}
-		walkStop(src, stop, func(root string, dirs, files []string) {
+		walkStopSkip(src, skipFn, stop, func(root string, dirs, files []string) {
 			seen++
 			if onDir != nil {
 				onDir(seen)
@@ -299,6 +336,7 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 	var all []sourceImage
 	grouped := map[string][]sourceImage{}
 	var leafOrder []string
+	seenImgs := map[string]bool{}
 	k := 0 // toCheck / ok 的下标，与遍历顺序一致
 	for idx, d := range scanned {
 		var here []sourceImage
@@ -318,6 +356,10 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 					}
 				}
 			}
+			if seenImgs[img.path] {
+				continue
+			}
+			seenImgs[img.path] = true
 			here = append(here, img)
 		}
 		if useCache && d.check && !cachedHit[idx] && sigs[idx] != "" {

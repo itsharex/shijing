@@ -398,7 +398,7 @@ func (rs *remoteServer) handleWallDelete(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	// 在 HTTP 协程里执行 NAS 原图删除（带超时），避免挂起网络卷阻塞主线程
-	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout)
+	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, rs.a.lateDeleteCallback(src))
 	if !rs.onMainOrFail(w, func() {
 		a := rs.a
 		delete(a.deletingWalls, path)

@@ -109,9 +109,29 @@ func (a *app) maybeProcessPending() {
 			return
 		}
 		defer unlock()
-		res := core.RunPendingWithCancel(list, nil, isCanceled) // 已经确认都挂上了，不用再按目录判断
+		res := core.RunPendingWithTimeout(list, nil, isCanceled, deleteSrcTimeout) // 已经确认都挂上了；单条限时防止挂起卷长时间占住运行锁
 		a.update(func() { a.applyPending(res) })
 	}()
+}
+
+// finishLateDelete 处理后台删原图超过 3 秒超时入队后、网络卷唤醒又实际删除成功的情况：
+// 补记删除记录并移出待删队列，避免下次队列执行把它当作「已不存在」跳过而漏记。
+func (a *app) finishLateDelete(src string) {
+	core.LogDeletion(a.paths.DeleteLog, src, int(a.minW), int(a.minH), core.ReasonManual)
+	a.invalidateDeleteCache()
+	a.appendLog(fmt.Sprintf("🔥 手动删除原图（延迟完成）: %s", src))
+	if a.pendingBusy {
+		a.pendingMu.Lock()
+		if a.pendingCanceled != nil {
+			a.pendingCanceled[src] = true
+		}
+		a.pendingMu.Unlock()
+	}
+	before := len(a.pending)
+	a.pending = slices.DeleteFunc(a.pending, func(e core.PendingDelete) bool { return e.Path == src })
+	if len(a.pending) != before {
+		a.savePending()
+	}
 }
 
 // applyPending 把一次执行的结果写回队列和删除记录（主线程）。

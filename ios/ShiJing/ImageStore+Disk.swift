@@ -258,11 +258,17 @@ extension ImageStore {
         return FileManager.default.fileExists(atPath: f.path)
     }
 
-    nonisolated static func writeDisk(_ macID: String, _ name: String, _ kind: ImageKind, _ data: Data) {
-        guard let f = diskFile(macID, name, kind) else { return }
+    @discardableResult
+    nonisolated static func writeDisk(_ macID: String, _ name: String, _ kind: ImageKind, _ data: Data) -> Bool {
+        guard let f = diskFile(macID, name, kind) else { return false }
         let fm = FileManager.default
-        try? fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: f, options: .atomic)
+        do {
+            try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: f, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// 在后台线程解码好，显示时不卡主线程。

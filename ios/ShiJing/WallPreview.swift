@@ -193,6 +193,14 @@ struct WallPreview: View {
         .statusBarHiddenCompat(!chrome || dismissing || hideStatusBarInLandscape)
         // 删除确认不挂在这一层：iPad、Duo 这种 regular 宽度上确认框是 popover，挂整页会飘到屏幕中间，
         // 和按下那颗删除按钮差很远。改挂在每个版式的删除按钮上（见 topActions / sideButtons / actionRow）。
+        .alert("操作没有完成", isPresented: Binding(
+            get: { session.actionError != nil },
+            set: { if !$0 { session.actionError = nil } })
+        ) {
+            Button("好") {}
+        } message: {
+            Text(session.actionError ?? "")
+        }
         .alert("跳到第几张", isPresented: $jumping) {
             TextField("1–\(walls.count)", text: $jumpText).iOSKeyboard(.numberPad)
             Button("跳转") {
@@ -212,8 +220,14 @@ struct WallPreview: View {
         }
         .sensoryFeedback(.success, trigger: session.walls.count) { old, new in new < old }
         // 关掉预览：记住操作列表是开着还是收着，下次打开还是这个样子
-        .onDisappear { UserDefaults.standard.set(showsInfo, forKey: Self.infoOpenKey) }
-        .onAppear(perform: demoOpenDialogs)
+        .onDisappear {
+            session.coverDepth = max(0, session.coverDepth - 1)
+            UserDefaults.standard.set(showsInfo, forKey: Self.infoOpenKey)
+        }
+        .onAppear {
+            session.coverDepth += 1
+            demoOpenDialogs()
+        }
         .task(id: "\(current)|\(session.offline)") {
             guard session.offline else {
                 hasCachedOriginal = false

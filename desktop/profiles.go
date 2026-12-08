@@ -40,10 +40,17 @@ func (a *app) applyProfile(name string) error {
 	}
 	a.filter.chosen.Clear()
 	a.sample.chosen.Clear()
+	// 从不删除原图的方案切到会删除原图的方案时，同样恢复运行前确认框
+	if a.cfg.DeleteDuringFilter && !a.prevDelete && a.skipConfirm {
+		a.skipConfirm = false
+		a.saveUIState()
+	}
 	a.prevDelete = a.cfg.DeleteDuringFilter
 	a.syncShadowFromConfig()
 	a.cfgRev++
-	if a.cfg.DestDir != oldDest {
+	if mountKey(a.cfg.DestDir) != mountKey(oldDest) {
+		a.clearUndo()
+		a.prevDest = mountKey(a.cfg.DestDir)
 		a.wallsGen++
 		a.loadWallpapers()
 	}

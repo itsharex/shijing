@@ -252,7 +252,13 @@ extension RemoteSession {
             do {
                 let list = try await self.client().wallpapers()
                 let changed = list.rev != self.wallsRev
-                self.walls = list.items
+                self.serverWallNames = Set(list.items.map(\.name))
+                // 离线登记的「删除原图」在用户去「待处理操作」确认前仍留在电脑端，
+                // 刷新列表时继续隐藏它们，避免复活回网格并导致再次离线删除时去重静默失效。
+                let pendingDeletes = Set(self.queuedDeletes.map(\.name))
+                self.walls = pendingDeletes.isEmpty
+                    ? list.items
+                    : list.items.filter { !pendingDeletes.contains($0.name) }
                 self.wallsRev = list.rev
                 self.heroName = list.hero
                 self.remember(wallsChanged: true)
@@ -366,7 +372,13 @@ extension RemoteSession {
             done += 1
         }
         if done > 0 { remember(wallsChanged: true) }
-        if !offline { await refreshWalls() }
+        if !offline {
+            if Task.isCancelled {
+                Task { await refreshWalls() }
+            } else {
+                await refreshWalls()
+            }
+        }
         if done > 0 { Task { await refreshRecordsCache() } }
         return done
     }

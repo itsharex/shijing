@@ -419,7 +419,9 @@ func (a *app) logPanel(c *ui.Context) {
 						c.Toast("日志已复制")
 					}
 					if ui.Button(c, "清空").Disabled(len(a.log) == 0 || a.running).Clicked() {
-						a.log, a.logParsed, a.logParsedFirst, a.logRows, a.logProblems = nil, nil, "", nil, 0
+						a.log, a.logParsed, a.logRows, a.logProblems = nil, nil, nil, 0
+						a.logParsedDropped = a.logDropped
+						a.logSeq++
 						rows = nil
 					}
 				})

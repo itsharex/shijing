@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"desktop/core"
@@ -322,7 +323,7 @@ func (a *app) wallDeletable(wall string) bool {
 // removeWallpaper 从壁纸文件夹里移除一张（不动原图），exclude 时还把原图加进排除名单。
 // 失败返回错误，由调用方决定怎么提示：桌面 a.report 弹框，手机遥控写进响应。
 func (a *app) removeWallpaper(wall string, exclude bool) error {
-	r := removedWall{wall: wall, idx: slices.Index(a.walls.all, wall), thumb: a.walls.thumbs[wall]}
+	r := removedWall{wall: wall, dest: mountKey(a.cfg.DestDir), idx: slices.Index(a.walls.all, wall), thumb: a.walls.thumbs[wall]}
 	stash, err := a.stashWall(wall)
 	if os.IsNotExist(err) {
 		stash = "" // 文件已经不在了：照样从列表里去掉，只是没法撤销
@@ -359,33 +360,52 @@ const (
 )
 
 // removeSourceWithTimeout 在独立 goroutine 里执行原图删除与父目录校验，避免挂起网络卷卡死调用方。
-func removeSourceWithTimeout(src string, timeout time.Duration) (removeSrcOutcome, error) {
+// 若超时后原删除最终成功，会触发 onLateDone（用于在主线程补记删除记录并移出待删队列）。
+func removeSourceWithTimeout(src string, timeout time.Duration, onLateDone func()) (removeSrcOutcome, error) {
 	type result struct {
 		out removeSrcOutcome
 		err error
 	}
 	ch := make(chan result, 1)
+	var claimed atomic.Bool
 	go func() {
+		var res result
 		if err := os.Remove(src); err != nil && !os.IsNotExist(err) {
 			if !os.IsPermission(err) { // 删不掉多半是网络卷临时断开：排队等下次
-				ch <- result{removeSrcQueue, nil}
-				return
+				res = result{removeSrcQueue, nil}
+			} else {
+				res = result{removeSrcPerm, err}
 			}
-			ch <- result{removeSrcPerm, err}
-			return
+		} else if _, err := os.Lstat(filepath.Dir(src)); os.IsNotExist(err) {
+			// 路径不存在要分清「文件真的没了」和「整个卷没挂上」：后者报的也是 ENOENT
+			res = result{removeSrcQueue, nil}
+		} else {
+			res = result{removeSrcDone, nil}
 		}
-		// 路径不存在要分清「文件真的没了」和「整个卷没挂上」：后者报的也是 ENOENT
-		if _, err := os.Lstat(filepath.Dir(src)); os.IsNotExist(err) {
-			ch <- result{removeSrcQueue, nil}
-			return
+		if claimed.CompareAndSwap(false, true) {
+			ch <- res
+		} else if res.out == removeSrcDone && onLateDone != nil {
+			onLateDone()
 		}
-		ch <- result{removeSrcDone, nil}
 	}()
 	select {
 	case r := <-ch:
 		return r.out, r.err
 	case <-time.After(timeout):
-		return removeSrcQueue, nil
+		if claimed.CompareAndSwap(false, true) {
+			return removeSrcQueue, nil
+		}
+		r := <-ch
+		return r.out, r.err
+	}
+}
+
+func (a *app) lateDeleteCallback(src string) func() {
+	if a.update == nil {
+		return nil
+	}
+	return func() {
+		a.update(func() { a.finishLateDelete(src) })
 	}
 }
 
@@ -433,7 +453,7 @@ func (a *app) deleteOriginal(wall string) error {
 		return a.queueDelete(wall, src)
 	}
 	gen := a.wallsGen
-	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout)
+	outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, a.lateDeleteCallback(src))
 	return a.finishDeleteOriginal(wall, src, gen, outcome, permErr)
 }
 
@@ -460,8 +480,9 @@ func (a *app) deleteOriginalAsync(wall string) {
 	}
 	a.deletingWalls[wall] = true
 	gen := a.wallsGen
+	onLate := a.lateDeleteCallback(src)
 	go func() {
-		outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout)
+		outcome, permErr := removeSourceWithTimeout(src, deleteSrcTimeout, onLate)
 		a.update(func() {
 			delete(a.deletingWalls, wall)
 			a.report(a.finishDeleteOriginal(wall, src, gen, outcome, permErr))

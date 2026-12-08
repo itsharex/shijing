@@ -1197,4 +1197,105 @@ func TestCopySamplesReuseExisting(t *testing.T) {
 	}
 }
 
+// 嵌套在「筛选 + 采样」目录里的「仅采样」子目录不得在筛选阶段被删原图，且不能被重复采样。
+func TestRunPipelineNestedSampleOnlyProtected(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	fav := filepath.Join(lib, "fav")
+	dest := filepath.Join(root, "dest")
+	dataDir := filepath.Join(root, "data")
+
+	libBad := filepath.Join(lib, "bad.png")
+	libGood := filepath.Join(lib, "good.png")
+	favBad := filepath.Join(fav, "fav_bad.png")
+	favGood := filepath.Join(fav, "fav_good.png")
+	writePNG(t, libBad, 20, 40)  // 竖屏：应删
+	writePNG(t, libGood, 80, 40) // 合格
+	writePNG(t, favBad, 20, 40)  // 竖屏但在仅采样目录：必须保留原图，采样跳过
+	writePNG(t, favGood, 80, 40) // 合格：只应进入候选池一次
+
+	cfg := Defaults()
+	cfg.FilterAndSampleDirs = []string{lib}
+	cfg.SampleOnlyDirs = []string{fav}
+	cfg.DestDir = dest
+	cfg.SampleCount = 10
+	cfg.MinWidth = tw
+	cfg.MinHeight = th
+	cfg.DeleteDuringFilter = true
+	cfg.RefreshWallpaper = false
+	cfg.Incremental = false
+
+	sum, err := RunPipeline(cfg, PathsIn(dataDir), quiet, nil)
+	if err != nil {
+		t.Fatalf("RunPipeline 失败: %v", err)
+	}
+	if _, err := os.Stat(libBad); !os.IsNotExist(err) {
+		t.Fatalf("父筛选目录的不合格原图应被删除: %v", err)
+	}
+	if _, err := os.Stat(favBad); err != nil {
+		t.Fatalf("嵌套仅采样目录的不合格原图绝不能被删除: %v", err)
+	}
+	if sum.Copy.Candidates != 2 || sum.Copy.Copied != 2 {
+		t.Fatalf("候选与复制数应各为 2（不能重复采样 fav），实际 candidates=%d copied=%d", sum.Copy.Candidates, sum.Copy.Copied)
+	}
+}
+
+// 同一目录同时出现在筛选和仅采样列表时，按仅采样处理（不删原图、不重复采样）。
+func TestRunPipelineSameDirInBothTreatedAsSampleOnly(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	dest := filepath.Join(root, "dest")
+	dataDir := filepath.Join(root, "data")
+
+	bad := filepath.Join(lib, "bad.png")
+	good := filepath.Join(lib, "good.png")
+	writePNG(t, bad, 20, 40)
+	writePNG(t, good, 80, 40)
+
+	cfg := Defaults()
+	cfg.FilterAndSampleDirs = []string{lib}
+	cfg.SampleOnlyDirs = []string{lib}
+	cfg.DestDir = dest
+	cfg.SampleCount = 10
+	cfg.MinWidth = tw
+	cfg.MinHeight = th
+	cfg.DeleteDuringFilter = true
+	cfg.RefreshWallpaper = false
+	cfg.Incremental = false
+
+	sum, err := RunPipeline(cfg, PathsIn(dataDir), quiet, nil)
+	if err != nil {
+		t.Fatalf("RunPipeline 失败: %v", err)
+	}
+	if _, err := os.Stat(bad); err != nil {
+		t.Fatalf("同目录同时在两边时必须按仅采样保护，不能删除原图: %v", err)
+	}
+	if sum.Copy.Candidates != 1 || sum.Copy.Copied != 1 {
+		t.Fatalf("应只采样一次，实际 candidates=%d copied=%d", sum.Copy.Candidates, sum.Copy.Copied)
+	}
+}
+
+func TestRunPendingWithTimeoutNormalAndVolumeKey(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "a.jpg")
+	if err := os.WriteFile(f1, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(f1)
+	res := RunPendingWithTimeout([]PendingDelete{
+		{Path: f1, Size: info.Size(), ModTime: info.ModTime()},
+		{Path: filepath.Join(dir, "missing.jpg")},
+	}, nil, nil, time.Second)
+	if len(res.Deleted) != 1 || res.Deleted[0].Path != f1 {
+		t.Fatalf("应删除 f1: %+v", res)
+	}
+	if len(res.Gone) != 1 {
+		t.Fatalf("不存在的文件应记入 Gone: %+v", res)
+	}
+	if got := pendingVolumeKey("/Volumes/Media0/a/b.jpg"); got != "/Volumes/Media0" {
+		t.Errorf("pendingVolumeKey = %q, want /Volumes/Media0", got)
+	}
+}
+
+
 

@@ -195,6 +195,7 @@ struct AllWallpapersView: View {
     @State private var selected: Set<String> = []
     @State private var previewing: Wallpaper?
     @State private var busy = false
+    @State private var batchTask: Task<Void, Never>?
     /// 随 session.walls 变更一次性预计算的目录映射、排序目录、编号和筛选结果
     @State private var folderByWall: [String: String] = [:]
     @State private var folderCounts: [String: Int] = [:]
@@ -276,6 +277,10 @@ struct AllWallpapersView: View {
             // 截图用：-demoSelect 直接摆出多选的样子
             if selecting, selected.isEmpty { selected = Set(session.walls.prefix(3).map(\.name)) }
             #endif
+        }
+        .onDisappear {
+            batchTask?.cancel()
+            batchTask = nil
         }
         .onChange(of: session.walls) { _, _ in rebuildIndex() }
         .onChange(of: query) { _, _ in rebuildFiltered() }
@@ -380,14 +385,14 @@ struct AllWallpapersView: View {
                     .frame(maxWidth: .infinity)
             } else {
                 Button {
-                    Task { await apply(exclude: false) }
+                    batchTask = Task { await apply(exclude: false) }
                 } label: {
                     Label("移出 \(selected.count)", systemImage: "minus.circle")
                 }
                 .buttonStyle(.bordered)
                 .disabled(selected.isEmpty)
                 Button {
-                    Task { await apply(exclude: true) }
+                    batchTask = Task { await apply(exclude: true) }
                 } label: {
                     Label("不再选 \(selected.count)", systemImage: "nosign")
                 }
@@ -410,6 +415,8 @@ struct AllWallpapersView: View {
     }
 
     private func endSelection() {
+        batchTask?.cancel()
+        batchTask = nil
         selecting = false
         selected = []
     }
@@ -420,9 +427,18 @@ struct AllWallpapersView: View {
         let items = session.walls.filter { selected.contains($0.name) }
         guard !items.isEmpty else { endSelection(); return }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            batchTask = nil
+        }
         let wasOffline = session.offline
         let done = await session.removeWallpapers(items, exclude: exclude)
+        if Task.isCancelled {
+            if done > 0 {
+                session.showNotice("已停止，之前已移出 \(done) 张")
+            }
+            return
+        }
         if wasOffline {
             if done > 0 {
                 session.showNotice("已记录 \(done) 张，连接电脑后处理")

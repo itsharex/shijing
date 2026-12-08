@@ -218,7 +218,8 @@ extension RemoteSession {
             return .queued
         }
         guard queued.contains(where: { $0.id == a.id }) else { return .cancelled } // 拉列表期间被取消
-        guard wall(named: a.name) != nil else {
+        let stillOnServer = serverWallNames.isEmpty ? (wall(named: a.name) != nil) : serverWallNames.contains(a.name)
+        guard stillOnServer else {
             removeQueued(a.id)
             actionError = "「\(a.name)」已不在当前批次，原图未删除，要删除请到电脑上操作。"
             return .expired
@@ -228,6 +229,7 @@ extension RemoteSession {
             let s = try await client().deleteOriginal(a.name)
             state = s
             removeQueued(a.id)
+            serverWallNames.remove(a.name)
             walls.removeAll { $0.name == a.name }
             if save { remember(wallsChanged: true) }
             if (s.pending ?? 0) > before {

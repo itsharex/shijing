@@ -12,10 +12,10 @@ import (
 
 // ── 运行控制 ──────────────────────────────────────────────────────────────
 
-// canRun 是「换一批壁纸」能不能点：没在运行、图库不为空、不是所有目录都没挂载、设了壁纸文件夹。
+// canRun 是「换一批壁纸」能不能点：没在运行、没在执行待删队列、图库不为空、不是所有目录都没挂载、设了壁纸文件夹。
 func (a *app) canRun() bool {
 	total := a.dirCount()
-	return !a.running && total > 0 && a.unmountedCount() < total && strings.TrimSpace(a.cfg.DestDir) != ""
+	return !a.running && !a.pendingBusy && total > 0 && a.unmountedCount() < total && strings.TrimSpace(a.cfg.DestDir) != ""
 }
 
 // requestRun 是「换一批壁纸」按钮和 ⌘R：会删除原图时先确认，再开始运行。
@@ -229,6 +229,7 @@ func (a *app) appendLog(text string) {
 	a.log = append(a.log, lines...)
 	if over := len(a.log) - maxLogLines; over > 0 {
 		a.log = slices.Delete(a.log, 0, over)
+		a.logDropped += uint64(over)
 	}
 	a.logSeq++
 }

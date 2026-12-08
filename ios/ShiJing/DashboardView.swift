@@ -29,7 +29,6 @@ struct DashboardView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .navigationTitle(session.mac.name)
             .iOSInlineTitle()
-            .overlay(alignment: .top) { NoticeBubble(text: session.notice).padding(.top, 8) }
             .fullScreenCoverCompat(item: $previewing) { w in
                 WallPreview(session: session, startName: w.name)
             }
@@ -60,14 +59,6 @@ struct DashboardView: View {
                 if ProcessInfo.processInfo.arguments.contains("-demoAll") { showAll = true }
             }
             #endif
-            .alert("操作没有完成", isPresented: Binding(
-                get: { session.actionError != nil },
-                set: { if !$0 { session.actionError = nil } })
-            ) {
-                Button("好") {}
-            } message: {
-                Text(session.actionError ?? "")
-            }
             // 「这次运行会删除不合格的原图」那个确认框挂在「换一批」按钮上（见 runButton）：
             // iPad、Duo 这种 regular 宽度上它是 popover，挂在整页上会飘到屏幕中间、离按钮很远。
             .sensoryFeedback(.success, trigger: session.dashboardSlice?.last?.at) { old, new in

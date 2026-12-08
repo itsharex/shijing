@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -139,15 +140,38 @@ func tildifyIn(s string) string {
 
 // logFilter 返回当前筛选下要显示的行（下标指向 a.log），以及解析结果里问题有几行
 // （工具条上的「只看问题 N」）。每帧都会调用，所以结果存起来：只解析新追加的行，
-// 筛选条件没变就直接用上一帧的，不把几千行每帧重筛一遍。
+// 超过上限裁掉头部时也只增量剔除被裁掉的前缀，避免 20,000 行全量重解析与首行内容碰撞漏刷。
 func (a *app) logFilter() ([]int, int) {
-	first := firstOr(a.log)
-	// 日志被清空、或者超过上限从前面截掉过：重新解析
-	if len(a.logParsed) > len(a.log) || len(a.logRows) > len(a.log) ||
-		(len(a.logParsed) > 0 && a.logParsedFirst != first) {
+	if a.logDropped != a.logParsedDropped {
+		drop := a.logDropped - a.logParsedDropped
+		if drop >= uint64(len(a.logParsed)) {
+			a.logParsed = nil
+			a.logRows = nil
+			a.logProblems = 0
+		} else {
+			d := int(drop)
+			for _, e := range a.logParsed[:d] {
+				if e.isProblem() {
+					a.logProblems--
+				}
+			}
+			a.logParsed = slices.Delete(a.logParsed, 0, d)
+			kept := a.logRows[:0]
+			for _, idx := range a.logRows {
+				if idx >= d {
+					kept = append(kept, idx-d)
+				}
+			}
+			a.logRows = kept
+		}
+		a.logParsedDropped = a.logDropped
+	}
+	// 日志被外部清空或缩短：重来
+	if len(a.logParsed) > len(a.log) || len(a.logRows) > len(a.log) {
 		a.logParsed = nil
 		a.logRows = nil
 		a.logProblems = 0
+		a.logParsedDropped = a.logDropped
 	}
 	if a.logRowsOnly != a.logProblemsOnly {
 		// 筛选条件变了：用已经解析好的行重筛，不用重新解析
@@ -170,7 +194,6 @@ func (a *app) logFilter() ([]int, int) {
 			a.logRows = append(a.logRows, i)
 		}
 	}
-	a.logParsedFirst = first
 	return a.logRows, a.logProblems
 }
 
@@ -183,13 +206,6 @@ func (a *app) showsLog(e logEntry) bool {
 		return false
 	}
 	return true
-}
-
-func firstOr(s []string) string {
-	if len(s) == 0 {
-		return ""
-	}
-	return s[0]
 }
 
 func (a *app) logRow(c *ui.Context, e logEntry) {

@@ -89,6 +89,7 @@ func RunPipeline(cfg Config, paths Paths, rep Reporter, r *rand.Rand) (Summary, 
 		logf("🗑️  开始筛选目录：%d 个", len(filterDirs))
 		sum.Sort = SortImages(SortOptions{
 			Sources:     filterDirs,
+			SkipDirs:    sampleOnly,
 			MinWidth:    cfg.MinWidth,
 			MinHeight:   cfg.MinHeight,
 			Delete:      cfg.DeleteDuringFilter,

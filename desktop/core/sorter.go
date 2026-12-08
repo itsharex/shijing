@@ -78,6 +78,7 @@ func saveState(path string, s sorterState) error {
 // SortOptions 是 SortImages 的筛选配置。
 type SortOptions struct {
 	Sources     []string
+	SkipDirs    []string // 嵌套在 Sources 中的「仅采样」等保护目录：按最深匹配归属跳过，不筛选不删除
 	MinWidth    int
 	MinHeight   int
 	Delete      bool
@@ -249,16 +250,65 @@ func SortImages(o SortOptions, rep Reporter) SortResult {
 	var dirs []found
 	subtreeMtimes := map[string]int64{}
 	scanned := map[string][]scannedDir{}
+	// 规范化并去重 Sources，同时记录需跳过的保护目录（如嵌套在筛选目录内的「仅采样」目录）。
+	// 存在嵌套目录时按最深匹配归属；同一目录同时出现在 Sources 和 SkipDirs 时按 SkipDirs 处理以防误删。
+	type resolvedSrc struct {
+		raw      string
+		resolved string
+	}
+	var uniqueSources []resolvedSrc
+	seenSrc := map[string]bool{}
+	for _, s := range o.Sources {
+		rs := resolvePath(s)
+		if seenSrc[rs] {
+			continue
+		}
+		seenSrc[rs] = true
+		uniqueSources = append(uniqueSources, resolvedSrc{raw: s, resolved: rs})
+	}
+	var resolvedSkips []string
+	for _, s := range o.SkipDirs {
+		if s != "" {
+			resolvedSkips = append(resolvedSkips, resolvePath(s))
+		}
+	}
 	seen := 0
-	for _, source := range o.Sources {
+	for _, src := range uniqueSources {
+		source := src.raw
 		if rep.stopped() {
 			break
 		}
 		if !exists(source) {
 			continue
 		}
+		// 收集遍历当前 source 时需要跳过的目录：
+		// 1) 与当前 source 相同或嵌套在其内部的 SkipDir（按最深匹配归属保护，同路径优先保护）
+		// 2) 严格嵌套在当前 source 内部的其他 source（留给外层循环遍历到它自己时单独处理，避免重复扫描）
+		var skipForSrc []string
+		for _, sk := range resolvedSkips {
+			if len(sk) >= len(src.resolved) && pathWithinDir(sk, src.resolved) {
+				skipForSrc = append(skipForSrc, sk)
+			}
+		}
+		for _, other := range uniqueSources {
+			if other.resolved != src.resolved && len(other.resolved) > len(src.resolved) && pathWithinDir(other.resolved, src.resolved) {
+				skipForSrc = append(skipForSrc, other.resolved)
+			}
+		}
+		var skipFn func(string) bool
+		if len(skipForSrc) > 0 {
+			skipFn = func(dir string) bool {
+				rd := resolvePath(dir)
+				for _, sk := range skipForSrc {
+					if pathWithinDir(rd, sk) {
+						return true
+					}
+				}
+				return false
+			}
+		}
 		scanned[source] = nil
-		srcMtimes := walkStopTree(source, o.Incremental, rep.stopped, func(root string, subDirs []string, files []string) {
+		srcMtimes := walkStopTreeSkip(source, o.Incremental, skipFn, rep.stopped, func(root string, subDirs []string, files []string) {
 			seen++
 			rep.progress(StageFilter, seen, 0)
 			var images []string

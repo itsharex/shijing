@@ -234,7 +234,10 @@ enum TimelineMaker {
         // 手机（小组件自己的缓存目录）里已经存下来的图优先：轮换主要在这些图里转，1 分钟一换也不用等网络。
         // 离线时只有这一份；在线时算「本地缓存池」，池子还小就在后面用剩下的时间慢慢补。
         let cachedNames = allNames.filter { dirIndex.hasImage(key, legacyKey: altKey, $0, px) }
-        let names = cachedNames.isEmpty ? (client == nil ? [] : allNames) : cachedNames
+        let coldStart = cachedNames.isEmpty
+        let names = coldStart ? (client == nil ? [] : allNames) : cachedNames
+        var downloadedNames: [String] = []
+        var downloadedSet: Set<String> = []
         var entries: [Entry] = []
         var newDownloads = 0
         for i in 0..<count {
@@ -244,11 +247,14 @@ enum TimelineMaker {
             // （屏幕上一直是一块占位骨架，v0.3.145 踩过）
             if photo, i > 0 { e.state = nil }
             if !names.isEmpty {
-                let name = names[pick(slot0 + i, names.count)]
+                // 冷缓存且本轮新下载配额已用完时，复用到手的新缓存轮播，避免余下条目全成空白占位
+                let budgetExhausted = newDownloads >= maxNewDownloads || Date() >= deadline
+                let pool = (coldStart && budgetExhausted && !downloadedNames.isEmpty) ? downloadedNames : names
+                let name = pool[pick(slot0 + i, pool.count)]
                 e.wallName = name
                 // 已经缓存上的直接用；没缓存的最多再下几张，其余的下次刷新再补
                 var canDownload = false
-                if !dirIndex.hasImage(key, legacyKey: altKey, name, px), newDownloads < maxNewDownloads, Date() < deadline {
+                if !dirIndex.hasImage(key, legacyKey: altKey, name, px), !budgetExhausted {
                     canDownload = true
                     newDownloads += 1
                 }
@@ -261,6 +267,9 @@ enum TimelineMaker {
                     touched: &touchedFiles,
                     now: now
                 )
+                if coldStart, e.imageFile != nil, downloadedSet.insert(name).inserted {
+                    downloadedNames.append(name)
+                }
             }
             entries.append(e)
         }

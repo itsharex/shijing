@@ -460,8 +460,12 @@ func (a *app) loadWallpapers() {
 			if s.heroBlur != nil {
 				w.heroBlur = ui.NewBitmap(s.heroBlur)
 			}
+			prevDir := a.walls.dir
 			a.walls = w
 			a.endWallSelection() // 换了一批，之前勾选的都对不上了
+			if prevDir != "" && mountKey(prevDir) != mountKey(w.dir) {
+				a.clearUndo()
+			}
 			// 加载期间改了壁纸文件夹、或者又跑完一批：按最新的再读一次
 			if core.ExpandUser(a.cfg.DestDir) != dir || a.wallsGen != gen {
 				a.loadWallpapers()

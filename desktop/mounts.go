@@ -151,9 +151,19 @@ func (a *app) browse(title string, apply func(path string)) {
 	}()
 }
 
+func (a *app) hasDir(path string) bool {
+	want := mountKey(path)
+	for _, d := range a.allDirs() {
+		if mountKey(d) == want {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) addDir(p *dirPanel) {
 	a.browse("添加图库目录", func(path string) {
-		if slices.Contains(a.allDirs(), path) {
+		if a.hasDir(path) {
 			a.toast = "这个目录已经在图库里了"
 			return
 		}
@@ -166,7 +176,7 @@ func (a *app) addDir(p *dirPanel) {
 func (a *app) addDropped(p *dirPanel, paths []string) {
 	added, skipped := 0, 0
 	for _, path := range paths {
-		if st, err := os.Stat(path); err != nil || !st.IsDir() || slices.Contains(a.allDirs(), path) {
+		if st, err := os.Stat(path); err != nil || !st.IsDir() || a.hasDir(path) {
 			skipped++
 			continue
 		}

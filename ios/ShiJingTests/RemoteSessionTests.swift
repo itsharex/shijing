@@ -231,4 +231,19 @@ final class RemoteSessionTests: XCTestCase {
         XCTAssertNil(RemoteState.rotationText(rotated: 0, candidates: 28305))
         XCTAssertNil(RemoteState.rotationText(rotated: nil, candidates: nil))
     }
+
+    func testCoverDepthAndDiskWriteResult() async {
+        let session = makeSession()
+        XCTAssertEqual(session.coverDepth, 0)
+        session.coverDepth += 1
+        XCTAssertEqual(session.coverDepth, 1)
+
+        let id = session.macID.uuidString
+        XCTAssertTrue(ImageStore.writeDisk(id, "ok.jpg", .thumb, Data([0xFF, 0xD8, 0xFF])))
+        XCTAssertTrue(ImageStore.onDisk(id, "ok.jpg", .thumb))
+        // 空路径或非法路径返回 false，不能被当成缓存写入成功
+        XCTAssertFalse(ImageStore.writeDisk(id, "", .thumb, Data([0x01])))
+        ImageStore.shared.clear(macID: id)
+        await ImageStore.shared.waitForClear()
+    }
 }

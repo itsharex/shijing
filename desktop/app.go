@@ -125,10 +125,12 @@ type app struct {
 	paths   core.Paths
 	version string // 打包后的版本号（mygo.json 的 version）；开发运行和测试里为空
 
-	cfg     core.Config
-	saved   core.Config // 最近一次写入磁盘的配置，用来判断是否需要自动保存
-	cfgRev  uint64      // 配置变更序号：用于 publishRemote 零开销判定是否需要重新序列化快照
-	saveErr string
+	cfg           core.Config
+	saved         core.Config  // 最近一次写入磁盘的配置，用来判断是否需要自动保存
+	saveFailedCfg *core.Config // 最近一次保存失败的配置快照，用于失败退避、避免 60Hz 刷盘与快照风暴
+	saveFailAt    time.Time
+	cfgRev        uint64 // 配置变更序号：用于 publishRemote 零开销判定是否需要重新序列化快照
+	saveErr       string
 	num     float64 // NumberInput 编辑 float64，保存时转回 int
 	minW    float64
 	minH    float64
@@ -149,12 +151,13 @@ type app struct {
 	log       []string
 	logList   ui.ListState
 	// 日志的解析缓存（logview.go），只解析新追加的行
-	logParsed       []logEntry
-	logParsedFirst  string
-	logProblemsOnly bool
-	logRows         []int // 当前筛选下要显示的行号
-	logRowsOnly     bool  // logRows 是按哪种筛选算出来的
-	logProblems     int   // 解析结果里问题有几行
+	logParsed        []logEntry
+	logDropped       uint64 // 从 a.log 头部累计裁掉的行数（单调递增，避免 a.log[0] 内容碰撞漏刷）
+	logParsedDropped uint64
+	logProblemsOnly  bool
+	logRows          []int // 当前筛选下要显示的行号
+	logRowsOnly      bool  // logRows 是按哪种筛选算出来的
+	logProblems      int   // 解析结果里问题有几行
 	// 删除记录页的两个类型标签：都关着就是全部；delClosed 记着收起来的日期（2006-01-02）
 	delFilter    bool
 	delManual    bool
@@ -170,6 +173,7 @@ type app struct {
 	last        *runResult
 	skipConfirm bool        // 删除原图前不再弹确认框（重新打开删除开关后恢复）
 	prevDelete  bool        // 上一帧「删除不合格原图」的值，用来发现它被重新打开
+	prevDest    string      // 上一帧规范化后的壁纸文件夹，变化时清空旧目录的撤销栈
 	stopReq     atomic.Bool // 用户点了「停止」，流程在安全的地方停下
 	toast       string
 	initialized bool
@@ -389,6 +393,7 @@ func (a *app) setConfig(cfg core.Config) {
 	a.filter.chosen.Clear()
 	a.sample.chosen.Clear()
 	a.prevDelete = cfg.DeleteDuringFilter
+	a.prevDest = mountKey(cfg.DestDir)
 	a.syncShadowFromConfig()
 	a.cfgRev++
 }
@@ -405,10 +410,9 @@ func (a *app) buildConfig() core.Config {
 	return cfg
 }
 
-// configMatchesSaved 无分配比较当前界面状态与上次落盘的 saved 是否一致。
-func (a *app) configMatchesSaved() bool {
-	a.syncConfigFromShadow()
-	c, s := &a.cfg, &a.saved
+const autosaveRetryInterval = 10 * time.Second
+
+func configsEqual(c, s *core.Config) bool {
 	return c.DestDir == s.DestDir &&
 		c.SampleCount == s.SampleCount &&
 		c.MinWidth == s.MinWidth &&
@@ -434,18 +438,36 @@ func (a *app) configMatchesSaved() bool {
 		core.ProfilesEqual(c.Profiles, s.Profiles)
 }
 
-// autosave 在配置变化时写盘。失败只在侧边栏提示，不弹窗打断。
+// configMatchesSaved 无分配比较当前界面状态与上次落盘的 saved 是否一致。
+func (a *app) configMatchesSaved() bool {
+	a.syncConfigFromShadow()
+	return configsEqual(&a.cfg, &a.saved)
+}
+
+// autosave 在配置变化时写盘。失败只在侧边栏提示，不弹窗打断；
+// 同一份配置保存失败后按退避间隔再试，避免每帧 60Hz 刷盘并反复触发远程快照重建。
 func (a *app) autosave() {
 	if a.configMatchesSaved() {
+		a.saveErr = ""
+		a.saveFailedCfg = nil
 		return
 	}
-	a.cfgRev++
+	sameFailed := a.saveFailedCfg != nil && configsEqual(&a.cfg, a.saveFailedCfg)
+	if sameFailed && time.Since(a.saveFailAt) < autosaveRetryInterval {
+		return
+	}
+	if !sameFailed {
+		a.cfgRev++
+	}
 	cfg := a.buildConfig()
 	if err := core.SaveConfig(a.cfgPath, cfg); err != nil {
 		a.saveErr = err.Error()
+		failed := cfg
+		a.saveFailedCfg = &failed
+		a.saveFailAt = time.Now()
 		return
 	}
-	a.saved, a.saveErr = cfg, ""
+	a.saved, a.saveErr, a.saveFailedCfg = cfg, "", nil
 }
 
 // commitState 同步依赖配置的派生状态、按需落盘并向手机遥控发布最新快照。
@@ -458,6 +480,12 @@ func (a *app) commitState() {
 		a.saveUIState()
 	}
 	a.prevDelete = a.cfg.DeleteDuringFilter
+	if curDest := mountKey(a.cfg.DestDir); curDest != a.prevDest {
+		if a.prevDest != "" {
+			a.clearUndo()
+		}
+		a.prevDest = curDest
+	}
 	a.autosave()
 	a.publishRemote()
 	a.committed = true

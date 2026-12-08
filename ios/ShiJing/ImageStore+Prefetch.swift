@@ -93,7 +93,8 @@ extension ImageStore {
 
             var next = 0
             var hitLimit = false
-            await withTaskGroup(of: (ImageKind, Int64, Error?).self) { group in
+            var hadFailure = false
+            await withTaskGroup(of: FetchResult.self) { group in
                 // 同时最多 3 张，别把手机的网络和解码占满
                 let workers = 3
                 func addNext() -> Bool {
@@ -104,8 +105,8 @@ extension ImageStore {
                     return true
                 }
                 for _ in 0..<workers where addNext() {}
-                while let (kind, bytes, error) = await group.next() {
-                    if let error {
+                while let res = await group.next() {
+                    if let error = res.abortError {
                         // 连不上电脑或令牌已失效：这一轮先停（已经存下的留着），同步离线 / 未配对状态
                         group.cancelAll()
                         if g == gen {
@@ -119,22 +120,27 @@ extension ImageStore {
                         if g == gen { prefetching = false }
                         return
                     }
-                    // 进度按壁纸算：大图、原图各数各的，缩略图和横幅不算
-                    if g == gen {
-                        if kind == .image { prefetchDone += 1 }
-                        if kind == .original { prefetchOriginalDone += 1 }
-                    }
-                    used += bytes
-                    if used >= Self.cacheLimitBytes, next < queue.count {
-                        // 到了上限：手上这几张存完就停，后面的不存了
-                        hitLimit = true
-                        if g == gen { prefetchHitLimit = true }
+                    if !res.succeeded {
+                        // 单张下载/写盘失败：不计入已完成，也不把整批标成已完成，方便下次重连自动补齐
+                        hadFailure = true
+                    } else {
+                        // 进度按壁纸算：大图、原图各数各的，缩略图和横幅不算
+                        if g == gen {
+                            if res.kind == .image { prefetchDone += 1 }
+                            if res.kind == .original { prefetchOriginalDone += 1 }
+                        }
+                        used += res.bytes
+                        if used >= Self.cacheLimitBytes, next < queue.count {
+                            // 到了上限：手上这几张存完就停，后面的不存了
+                            hitLimit = true
+                            if g == gen { prefetchHitLimit = true }
+                        }
                     }
                     _ = addNext()
                 }
             }
             if g == gen, !Task.isCancelled {
-                if !hitLimit { completedPrefetchKey = batchKey }
+                if !hitLimit && !hadFailure { completedPrefetchKey = batchKey }
                 prefetching = false
             }
         }
@@ -187,35 +193,51 @@ extension ImageStore {
         return RemoteSession.isNetworkFailure(error)
     }
 
+    private struct FetchResult: Sendable {
+        let kind: ImageKind
+        let bytes: Int64
+        let succeeded: Bool
+        let abortError: Error?
+    }
+
     private nonisolated static func fetchOne(_ client: APIClient, macID: String, _ name: String,
-                                             _ kind: ImageKind) async -> (ImageKind, Int64, Error?) {
+                                             _ kind: ImageKind) async -> FetchResult {
         // 只 stat 不读整张图：补齐几百张时每张都按几十万字节读一遍纯属白读
-        if onDisk(macID, name, kind) { return (kind, 0, nil) }
-        if kind == .image, cachedOriginal(macID: macID, name: name) != nil { return (kind, 0, nil) } // 有原图能本地缩，不用再下
+        if onDisk(macID, name, kind) { return FetchResult(kind: kind, bytes: 0, succeeded: true, abortError: nil) }
+        if kind == .image, cachedOriginal(macID: macID, name: name) != nil {
+            return FetchResult(kind: kind, bytes: 0, succeeded: true, abortError: nil) // 有原图能本地缩，不用再下
+        }
         if kind == .original {
             let tmp: URL
             do {
                 tmp = try await client.downloadOriginal(name, prefetch: true)
             } catch {
-                return (kind, 0, shouldAbortPrefetch(error) ? error : nil)
+                return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: shouldAbortPrefetch(error) ? error : nil)
             }
             defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
-            if Task.isCancelled { return (kind, 0, nil) }
-            guard let f = diskFile(macID, name, .original) else { return (kind, 0, nil) }
+            if Task.isCancelled { return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil) }
+            guard let f = diskFile(macID, name, .original) else {
+                return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil)
+            }
             let fm = FileManager.default
             try? fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
             if fm.fileExists(atPath: f.path) { try? fm.removeItem(at: f) }
-            guard (try? fm.moveItem(at: tmp, to: f)) != nil else { return (kind, 0, nil) }
-            return (kind, Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), nil)
+            guard (try? fm.moveItem(at: tmp, to: f)) != nil else {
+                return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil)
+            }
+            let bytes = Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            return FetchResult(kind: kind, bytes: bytes, succeeded: true, abortError: nil)
         }
         let data: Data
         do {
             data = try await client.imageData(name, kind: kind, prefetch: true)
         } catch {
-            return (kind, 0, shouldAbortPrefetch(error) ? error : nil)
+            return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: shouldAbortPrefetch(error) ? error : nil)
         }
-        if Task.isCancelled { return (kind, 0, nil) }
-        writeDisk(macID, name, kind, data)
-        return (kind, Int64(data.count), nil)
+        if Task.isCancelled { return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil) }
+        guard writeDisk(macID, name, kind, data) else {
+            return FetchResult(kind: kind, bytes: 0, succeeded: false, abortError: nil)
+        }
+        return FetchResult(kind: kind, bytes: Int64(data.count), succeeded: true, abortError: nil)
     }
 }

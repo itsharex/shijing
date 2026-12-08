@@ -123,6 +123,8 @@ func (a *app) remoteBlocked() string {
 	switch {
 	case a.running:
 		return "正在运行"
+	case a.pendingBusy:
+		return "正在处理排队的原图删除，请稍候"
 	case a.dirCount() == 0:
 		return "尚未添加图库目录，请先在电脑上添加"
 	case strings.TrimSpace(a.cfg.DestDir) == "":

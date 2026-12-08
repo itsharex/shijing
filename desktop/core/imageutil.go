@@ -153,14 +153,28 @@ func walk(root string, fn func(dir string, dirs, files []string)) {
 // walkStop 与 walk 语义一致，支持在读取目录、下钻与回调前响应 stop() 信号及时中止，
 // 返回前会等待所有已派发的读目录 goroutine 退出。
 func walkStop(root string, stop func() bool, fn func(dir string, dirs, files []string)) {
-	walkStopTree(root, false, stop, fn)
+	walkStopTreeSkip(root, false, nil, stop, fn)
+}
+
+// walkStopSkip 与 walkStop 相同，但在遍历前和下钻子目录前调用 skipDir；
+// skipDir 返回 true 的目录不会进入遍历，也不再下钻其子树。
+func walkStopSkip(root string, skipDir func(dir string) bool, stop func() bool, fn func(dir string, dirs, files []string)) {
+	walkStopTreeSkip(root, false, skipDir, stop, fn)
 }
 
 // walkStopTree 并发遍历目录树并按先序实时回调 fn；当 wantMtime 为 true 时，
 // 在读目录的同一趟内对每个非噪声非目录条目取一次 mtime，并在遍历结束后自底向上汇总每个目录的子树最新 mtime（Unix 纳秒），
 // 避免增量筛选时对嵌套目录重复执行 ReadDir 与 lstat。
 func walkStopTree(root string, wantMtime bool, stop func() bool, fn func(dir string, dirs, files []string)) map[string]int64 {
+	return walkStopTreeSkip(root, wantMtime, nil, stop, fn)
+}
+
+// walkStopTreeSkip 是 walkStopTree 的带跳过判定版本，用于跳过嵌套在父图库中的其他源目录或「仅采样」子目录。
+func walkStopTreeSkip(root string, wantMtime bool, skipDir func(dir string) bool, stop func() bool, fn func(dir string, dirs, files []string)) map[string]int64 {
 	stopped := func() bool { return stop != nil && stop() }
+	if skipDir != nil && skipDir(root) {
+		return nil
+	}
 	type node struct {
 		path        string
 		dirs, files []string
@@ -191,7 +205,11 @@ func walkStopTree(root string, wantMtime bool, stop func() bool, fn func(dir str
 				if stopped() {
 					break
 				}
-				c := &node{path: filepath.Join(n.path, d), done: make(chan struct{})}
+				childPath := filepath.Join(n.path, d)
+				if skipDir != nil && skipDir(childPath) {
+					continue
+				}
+				c := &node{path: childPath, done: make(chan struct{})}
 				n.children = append(n.children, c)
 				wg.Add(1)
 				go read(c)
@@ -237,6 +255,20 @@ func walkStopTree(root string, wantMtime bool, stop func() bool, fn func(dir str
 	}
 	agg(top)
 	return mtimes
+}
+
+// pathWithinDir 判断 resolved 路径 p 是否等于目录 dir 或位于其子树下。
+func pathWithinDir(p, dir string) bool {
+	if p == dir {
+		return true
+	}
+	if dir == "" {
+		return false
+	}
+	if dir == string(filepath.Separator) {
+		return strings.HasPrefix(p, dir)
+	}
+	return strings.HasPrefix(p, dir+string(filepath.Separator))
 }
 
 // 遍历图库与计算目录 mtime 时忽略的元数据/缓存条目：

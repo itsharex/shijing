@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -66,7 +67,62 @@ func RunPending(entries []PendingDelete, mounted func(path string) bool) Pending
 // RunPendingWithCancel 在 RunPending 基础上支持执行期间按路径取消：
 // canceled 返回 true 的条目立即跳过（不删除文件，也不记入结果），避免后台删除期间与用户取消竞态。
 func RunPendingWithCancel(entries []PendingDelete, mounted, canceled func(path string) bool) PendingResult {
+	return RunPendingWithTimeout(entries, mounted, canceled, 0)
+}
+
+type pendingOneKind int
+
+const (
+	pendingOneCanceled pendingOneKind = iota
+	pendingOneDeleted
+	pendingOneGone
+	pendingOneStale
+	pendingOneKept
+)
+
+func runPendingOne(e PendingDelete, canceled func(path string) bool) pendingOneKind {
+	fi, err := os.Stat(e.Path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return pendingOneKept // 读不了：可能是临时的 I/O 错误，下次再试
+		}
+		if dirMissing(e.Path) {
+			return pendingOneKept // 连所在目录都没了：卷多半是断开了
+		}
+		return pendingOneGone
+	}
+	if !fingerprintMatch(e, fi.Size(), fi.ModTime()) {
+		return pendingOneStale
+	}
+	if canceled != nil && canceled(e.Path) {
+		return pendingOneCanceled
+	}
+	if err := os.Remove(e.Path); err != nil {
+		if os.IsNotExist(err) {
+			return pendingOneGone
+		}
+		return pendingOneKept
+	}
+	return pendingOneDeleted
+}
+
+// pendingVolumeKey 提取路径所属挂载卷（/Volumes/<卷名>）或父目录，用于单卷挂起时快速跳过同卷其余条目。
+func pendingVolumeKey(p string) string {
+	const prefix = "/Volumes/"
+	if strings.HasPrefix(p, prefix) {
+		rest := p[len(prefix):]
+		if i := strings.IndexByte(rest, '/'); i > 0 {
+			return prefix + rest[:i]
+		}
+	}
+	return filepath.Dir(p)
+}
+
+// RunPendingWithTimeout 在 RunPendingWithCancel 基础上为单条 stat/remove 增加超时上限（itemTimeout <= 0 表示不限时）。
+// 某条超时视为对应卷无响应：记入 Kept 并跳过同卷后续条目，防止挂起的网络卷长时间占住 run.lock。
+func RunPendingWithTimeout(entries []PendingDelete, mounted, canceled func(path string) bool, itemTimeout time.Duration) PendingResult {
 	var res PendingResult
+	var hungVols map[string]bool
 	for _, e := range entries {
 		if canceled != nil && canceled(e.Path) {
 			continue
@@ -75,35 +131,39 @@ func RunPendingWithCancel(entries []PendingDelete, mounted, canceled func(path s
 			res.Kept = append(res.Kept, e)
 			continue
 		}
-		fi, err := os.Stat(e.Path)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				res.Kept = append(res.Kept, e) // 读不了：可能是临时的 I/O 错误，下次再试
-				continue
+		vol := pendingVolumeKey(e.Path)
+		if hungVols[vol] {
+			res.Kept = append(res.Kept, e)
+			continue
+		}
+		var kind pendingOneKind
+		if itemTimeout <= 0 {
+			kind = runPendingOne(e, canceled)
+		} else {
+			ch := make(chan pendingOneKind, 1)
+			go func(entry PendingDelete) {
+				ch <- runPendingOne(entry, canceled)
+			}(e)
+			select {
+			case kind = <-ch:
+			case <-time.After(itemTimeout):
+				if hungVols == nil {
+					hungVols = map[string]bool{}
+				}
+				hungVols[vol] = true
+				kind = pendingOneKept
 			}
-			if dirMissing(e.Path) {
-				res.Kept = append(res.Kept, e) // 连所在目录都没了：卷多半是断开了
-				continue
-			}
+		}
+		switch kind {
+		case pendingOneDeleted:
+			res.Deleted = append(res.Deleted, e)
+		case pendingOneGone:
 			res.Gone = append(res.Gone, e)
-			continue
-		}
-		if !fingerprintMatch(e, fi.Size(), fi.ModTime()) {
+		case pendingOneStale:
 			res.Stale = append(res.Stale, e)
-			continue
+		case pendingOneKept:
+			res.Kept = append(res.Kept, e)
 		}
-		if canceled != nil && canceled(e.Path) {
-			continue
-		}
-		if err := os.Remove(e.Path); err != nil {
-			if os.IsNotExist(err) {
-				res.Gone = append(res.Gone, e)
-			} else {
-				res.Kept = append(res.Kept, e)
-			}
-			continue
-		}
-		res.Deleted = append(res.Deleted, e)
 	}
 	return res
 }

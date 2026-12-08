@@ -19,6 +19,7 @@ const maxUndo = 50
 // removedWall 是一次可以撤销的移出。
 type removedWall struct {
 	wall, stash string
+	dest        string     // 移出时所属壁纸文件夹（规范化路径），切换目录后拒绝跨目录恢复
 	idx         int        // 在 walls.all 里的位置
 	thumb       *ui.Bitmap // 缩略图（放回时不用重新解码）；没解码过为 nil
 	excluded    string     // 这次加进「不再选」的原图，撤销时去掉；没加为空
@@ -118,6 +119,11 @@ func (a *app) undoRemove() error {
 		return nil
 	}
 	r := a.undo[len(a.undo)-1]
+	// 壁纸文件夹已经切到别处时，旧目录的暂存项不能再放回当前列表
+	if curDest := mountKey(a.cfg.DestDir); r.dest != "" && curDest != "" && r.dest != curDest {
+		a.clearUndo()
+		return nil
+	}
 	if _, err := os.Lstat(r.wall); err == nil {
 		return softErr("壁纸文件夹里已有同名文件，无法恢复 " + filepath.Base(r.wall))
 	}
@@ -134,6 +140,9 @@ func (a *app) undoRemove() error {
 	w.invalidateRev()
 	if r.thumb != nil && w.thumbs != nil {
 		w.thumbs[r.wall] = r.thumb
+	}
+	if w.heroPath == "" {
+		a.reloadHero()
 	}
 	if a.preview {
 		a.previewIdx = i
