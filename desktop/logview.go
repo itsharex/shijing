@@ -5,11 +5,36 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"desktop/core"
+
 	"github.com/egoist/mygo/ui"
 )
+
+// logState 集中管理运行日志缓冲、80ms 攒批通道与增量解析缓存。
+type logState struct {
+	logShown         bool
+	logReveal        bool // 下一帧把日志滚到可见处（错误卡片的「查看日志」）
+	log              []string
+	logList          ui.ListState
+	logParsed        []logEntry
+	logDropped       uint64 // 从 a.log 头部累计裁掉的行数（单调递增，避免 a.log[0] 内容碰撞漏刷）
+	logParsedDropped uint64
+	logProblemsOnly  bool
+	logRows          []int // 当前筛选下要显示的行号
+	logRowsOnly      bool  // logRows 是按哪种筛选算出来的
+	logProblems      int   // 解析结果里问题有几行
+
+	pendMu    sync.Mutex
+	pendLog   []string
+	pendProg  *progress
+	pendDel   []core.DeleteEvent
+	pendSched bool
+	logSeq    uint64 // 日志追加序号，用于 publishRemote 零开销判定 lastLine 是否可能变化
+}
 
 // 日志在 core 里是给命令行看的纯文本（带 emoji、分隔线、绝对路径）。界面上逐行解析成
 // 不同的类型来排版：分隔线和空行不显示，阶段和来源目录做成小标题，警告、错误、删除用图标标出。

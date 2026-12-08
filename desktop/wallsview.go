@@ -20,6 +20,24 @@ const (
 	browseMaxCached  = 240 // 壁纸页内存中最多常驻的缩略图张数，超出时淘汰视口外条目
 )
 
+// wallsBrowserState 集中管理当前壁纸文件夹、壁纸浏览页筛选/多选状态与视口排版尺寸。
+type wallsBrowserState struct {
+	walls          wallpapers      // 当前壁纸文件夹的缩略图
+	wallQuery      string          // 壁纸页的搜索词（按文件名）
+	wallFolder     string          // 壁纸页筛选的原图目录，"" 表示全部
+	wallSelecting  bool            // 壁纸页在选择模式：点格子是勾选，不是看大图
+	wallSel        map[string]bool // 壁纸页勾选的壁纸
+	wallGrid       ui.GridState    // 壁纸页网格的滚动位置：GridView 只建看得见的行
+	wallHeadH      float32         // 壁纸页头部（标题 + 筛选条）的高度，上一帧量到的
+	wallFilterKey  string          // 上次的筛选条件；变了就把网格滚回顶部
+	wallsGen       int             // 每次运行结束 +1，提示需要重新读取壁纸文件夹
+	wallsLoadedGen int
+	// 概览页与通用页排版：上一帧量到的可视高度、整页高度、内容区宽度，和据此算出的缩略图行列数
+	viewH, pageH         float32
+	viewW                float32
+	stripCols, stripRows int
+}
+
 func (a *app) wallsPage(c *ui.Context) {
 	// 换了一批之后，上次筛的那个目录可能已经不在了；同一帧只算一次目录分组，复用到筛选栏
 	folders, counts := a.wallFolders()

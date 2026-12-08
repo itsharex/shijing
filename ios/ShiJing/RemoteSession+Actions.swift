@@ -1,5 +1,4 @@
 import Foundation
-import Photos
 
 // MARK: - 遥控操作、设置更新、相册保存与壁纸管理
 
@@ -183,28 +182,13 @@ extension RemoteSession {
         }
         saving = w.name
         defer { saving = nil }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            actionError = "没有存照片的权限：到「设置 › 隐私与安全性 › 照片 › 拾景」里允许「仅添加照片」。"
-            return
-        }
         do {
-            // 优先复用手机上已经缓存的原图；没有缓存时在线下载到临时子目录、用完删掉
-            var temp: URL?
-            let file: URL
-            if let cached {
-                file = cached
-            } else {
-                file = try await client().downloadOriginal(w.name)
-                temp = file
-            }
-            defer { if let temp { try? FileManager.default.removeItem(at: temp.deletingLastPathComponent()) } }
-            try await PHPhotoLibrary.shared().performChanges {
-                let opts = PHAssetResourceCreationOptions()
-                opts.originalFilename = w.name
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: opts)
+            try await PhotoLibrarySaver.saveOriginal(name: w.name, cachedURL: cached) {
+                try await self.client().downloadOriginal(w.name)
             }
             showNotice("已存到相册")
+        } catch let e as PhotoLibrarySaver.SaveError {
+            actionError = e.localizedDescription
         } catch APIError.unauthorized(let msg) {
             markUnpaired(msg)
         } catch let e as APIError {
@@ -218,14 +202,7 @@ extension RemoteSession {
     }
 
     func showNotice(_ text: String) {
-        notice = text
-        noticeTask?.cancel()
-        noticeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, !Task.isCancelled else { return }
-            self.notice = nil
-            self.noticeTask = nil
-        }
+        feedback.showNotice(text)
     }
 
     // MARK: 壁纸与记录缓存
@@ -290,43 +267,12 @@ extension RemoteSession {
     func refreshRecordsCache() async {
         // 离线时发出去只会干等超时（三路各 30 秒），等连上再说
         guard connection == .live, let client = try? client() else { return }
-        let id = macID.uuidString
-        let etag = deletionsETag
-        async let log: [String]? = try? client.log()
-        async let deletions: (list: DeletionList, etag: String?)?? = try? client.deletions(ifNoneMatch: etag)
-        async let excluded: [ExcludedItem]? = try? client.excluded()
-        if let v = await log { OfflineStore.shared.saveRecord(id, .log, v) }
-        if let res = await deletions, let (v, newETag) = res {
-            deletionsETag = newETag
-            cachedDeletions = v
-            OfflineStore.shared.saveRecord(id, .deletions, v)
-        }
-        if let v = await excluded { OfflineStore.shared.saveRecord(id, .excluded, v) }
+        await recordsCache.refresh(macID: macID.uuidString, client: client)
     }
 
     /// 拉取删除记录：命中服务端 ETag（304）时直接复用本地缓存，避免重复传整份日志。
     func fetchDeletions(_ client: APIClient) async throws -> DeletionList {
-        if let res = try await client.deletions(ifNoneMatch: deletionsETag) {
-            deletionsETag = res.etag
-            cachedDeletions = res.list
-            OfflineStore.shared.saveRecord(macID.uuidString, .deletions, res.list)
-            return res.list
-        }
-        if let cached = cachedDeletions {
-            return cached
-        }
-        if let disk: OfflineStore.Cached<DeletionList> = await OfflineStore.shared.loadRecord(macID.uuidString, .deletions) {
-            cachedDeletions = disk.value
-            return disk.value
-        }
-        // ETag 命中但本地副本已不在，清掉 ETag 全量重拉一次
-        deletionsETag = nil
-        let res = try await client.deletions(ifNoneMatch: nil)
-        guard let res else { return try await client.deletions() }
-        deletionsETag = res.etag
-        cachedDeletions = res.list
-        OfflineStore.shared.saveRecord(macID.uuidString, .deletions, res.list)
-        return res.list
+        try await recordsCache.fetchDeletions(macID: macID.uuidString, client: client)
     }
 
     /// 把当前状态和壁纸列表写到磁盘（离线时显示的上次样子）。运行中状态推得很密，最多 5 秒写一次；

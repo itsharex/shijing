@@ -9,7 +9,36 @@ import (
 	"time"
 
 	"desktop/core"
+
+	"github.com/egoist/mygo/ui"
 )
+
+// mountState 是一个源目录当前能不能访问。
+type mountState int
+
+const (
+	mountUnknown mountState = iota // 还没检查 / 正在检查
+	mountOK
+	mountMissing // 不存在（多半是卷没挂载）
+	mountSlow    // 几秒内没响应（网络卷卡住）
+)
+
+// dirPanel 是一个目录列表（「筛选+采样」或「仅采样」）及其选择状态。
+type dirPanel struct {
+	dirs   *[]string
+	chosen ui.Selection[string]
+	list   ui.ListState
+}
+
+// mountTracker 集中管理图库目录列表及其后台挂载探测状态。
+type mountTracker struct {
+	filter       dirPanel
+	sample       dirPanel
+	mounts       map[string]mountState
+	mountProbing map[string]bool // 正在后台执行 stat 的目录（按 mountKey 规范化），防止挂起卷重复泄漏线程
+	mountSeq     map[string]int  // 每个目录的探测序号，防止旧探针乱序覆盖新状态
+	probingPaths map[string]bool // 正在后台探测可访问性的图库路径，防连点重复提示
+}
 
 // ── 挂载状态 ──────────────────────────────────────────────────────────────
 

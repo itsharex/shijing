@@ -15,6 +15,19 @@ import (
 // deletedShown 是删除记录页最多列出多少条（更早的在日志文件里）。
 const deletedShown = 500
 
+// deletedPageState 集中管理「删除记录」页筛选/折叠/列表缓存与图库页「不再选」虚拟列表状态。
+type deletedPageState struct {
+	delFilter    bool
+	delManual    bool
+	delClosed    map[string]bool
+	delClosedSeq uint64
+	delList      ui.ListState
+	delHeadH     float32
+	delView      deletedViewCache
+	delCache     deleteCache
+	excludedList ui.ListState
+}
+
 type deletedRowKind int
 
 const (

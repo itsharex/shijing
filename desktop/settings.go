@@ -34,7 +34,9 @@ func (a *app) settingsPage(c *ui.Context) {
 			},
 			func() {
 				settingRow(c, "存放方式", "复制：占用磁盘空间，图库未连接时仍可正常使用。\n软链接：节省空间，但图库未连接时这些壁纸无法显示。", func(ui.Element) {
-					ui.Segmented(c, &a.modeIdx, "复制", "软链接")
+					if ui.Segmented(c, &a.modeIdx, "复制", "软链接").Changed() {
+						a.syncConfigFromShadow()
+					}
 				})
 			})
 
@@ -45,7 +47,9 @@ func (a *app) settingsPage(c *ui.Context) {
 					note = fmt.Sprintf("按上一轮平均每张 %s 算，大约占 %s", humanBytes(per), humanBytes(total))
 				}
 				settingRowNote(c, "每次张数", "", note, func(ui.Element) {
-					ui.NumberInput(c, &a.num, 1, 9999, 10).Width(150).Label("每次张数")
+					if ui.NumberInput(c, &a.num, 1, 9999, 10).Width(150).Label("每次张数").Changed() {
+						a.syncConfigFromShadow()
+					}
 				})
 			},
 			func() {
@@ -89,9 +93,13 @@ func (a *app) settingsPage(c *ui.Context) {
 		if custom {
 			resRows = append(resRows, func() {
 				settingRow(c, "宽 × 高", "单位是像素。", func(ui.Element) {
-					ui.NumberInput(c, &a.minW, 1, 99999, 1).Width(130).Label("最小宽度")
+					if ui.NumberInput(c, &a.minW, 1, 99999, 1).Width(130).Label("最小宽度").Changed() {
+						a.syncConfigFromShadow()
+					}
 					ui.Text(c, "×").TextColor(t.TextMuted)
-					ui.NumberInput(c, &a.minH, 1, 99999, 1).Width(130).Label("最小高度")
+					if ui.NumberInput(c, &a.minH, 1, 99999, 1).Width(130).Label("最小高度").Changed() {
+						a.syncConfigFromShadow()
+					}
 				})
 			})
 		}
@@ -129,7 +137,9 @@ func (a *app) settingsPage(c *ui.Context) {
 					for i, h := range autoRunHours {
 						labels[i] = autoRunLabel(h)
 					}
-					ui.Segmented(c, &a.autoIdx, labels...).Label("自动换壁纸间隔")
+					if ui.Segmented(c, &a.autoIdx, labels...).Label("自动换壁纸间隔").Changed() {
+						a.syncConfigFromShadow()
+					}
 				})
 			})
 

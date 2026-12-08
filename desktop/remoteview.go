@@ -8,6 +8,25 @@ import (
 	"github.com/skip2/go-qrcode"
 )
 
+// remoteUIState 集中管理手机遥控服务实例、配对/重命名弹层、方案编辑草稿与远程快照发布去重状态。
+type remoteUIState struct {
+	remote          *remoteServer // 手机遥控服务，只在设置里打开时监听
+	pairOpen        bool          // 配对码弹层是否显示
+	pairCode        string        // 弹层显示的是哪一个配对码（新的请求来了重新弹出）
+	qrOpen          bool          // 「扫码配对」二维码弹层是否显示
+	qrCode          string        // 二维码里那个配对码（配对成功后收起弹层）
+	qrBitmap        *ui.Bitmap    // 二维码图
+	qrURL           string        // 二维码里的地址（shijing://pair?…）
+	renameOpen      bool          // 「重命名手机」弹层是否显示
+	renameFrom      string        // 改的是列表里哪一台（改之前的名字）
+	renameText      string        // 输入框里的新名字
+	profileDraft    string        // 设置页「新建配置方案」的名称草稿
+	profileErr      string        // 新建/保存方案失败时的行内提示
+	committed       bool          // 本轮 a.update 是否已执行过 commitState，防止 onMain 与 a.update 重复发布
+	lastRemoteStamp remoteStamp   // 上一次发布给手机遥控的状态指纹，未变化时跳过快照序列化
+	remotePublished bool          // 是否已经成功发布过至少一次快照
+}
+
 // remoteGroup 是设置页的「手机遥控」分组：开关、监听地址、配对过的手机。
 func (a *app) remoteGroup(c *ui.Context) {
 	t := c.Theme()

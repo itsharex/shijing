@@ -1,7 +1,9 @@
 import Foundation
 import Observation
 
-/// 和一台 Mac 的连接：保存实时与离线状态、壁纸列表和待处理队列，连接状态机由 `RemoteConnection` 驱动。
+/// 和一台 Mac 的连接：保存实时与离线状态、壁纸列表和待处理队列。
+/// 连接状态机由 `RemoteConnection` 驱动，UI 提示由 `SessionFeedback` 管理，
+/// 记录条件缓存由 `RecordsCache` 管理，低频/高频状态切片定义在 `RemoteSession+Slices.swift`。
 @Observable @MainActor
 final class RemoteSession {
     enum Connection: Equatable {
@@ -11,123 +13,6 @@ final class RemoteSession {
         case offline(String)
         /// 令牌失效：在电脑上取消了配对
         case unpaired(String)
-    }
-
-    /// 设置页专用低频切片：剔除运行中的高频进度字段（done/total/fraction/label/lastLine/deleted 等），
-    /// 避免换壁纸期间每次 SSE 进度推送都重建后台存活的设置 Tab。
-    struct SettingsSlice: Equatable {
-        var version: String
-        var running: Bool
-        var dest: String
-        var sampleCount: Int
-        var libraryDirs: Int
-        var rotated: Int?
-        var candidates: Int?
-        var nextAuto: Double?
-        var willDelete: Bool
-        var settings: RemoteSettings?
-        var dirs: [LibraryDir]?
-        var pendingItems: [PendingItem]?
-        var activeProfile: String?
-        var activeProfileModified: Bool?
-        var profiles: [ConfigProfile]?
-
-        var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
-        var rotationText: String? { RemoteState.rotationText(rotated: rotated, candidates: candidates) }
-
-        init(_ s: RemoteState) {
-            version = s.version
-            running = s.running
-            dest = s.dest
-            sampleCount = s.sampleCount
-            libraryDirs = s.libraryDirs
-            rotated = s.rotated
-            candidates = s.candidates
-            nextAuto = s.nextAuto
-            willDelete = s.willDelete
-            settings = s.settings
-            dirs = s.dirs
-            pendingItems = s.pendingItems
-            activeProfile = s.activeProfile
-            activeProfileModified = s.activeProfileModified
-            profiles = s.profiles
-        }
-    }
-
-    /// 概览页专用低频切片：剔除运行期高频进度字段（stage/done/total/fraction/label/lastLine/deleted 等），
-    /// 换壁纸期间 SSE 推送进度时概览页网格、方案、上一轮对比和状态区均不重建。
-    struct DashboardSlice: Equatable {
-        var eyebrow: String
-        var title: String
-        var running: Bool
-        var blocked: String?
-        var unmounted: Int
-        var willDelete: Bool
-        var deleteNote: String?
-        var last: LastRun?
-        var nextAuto: Double?
-        var wallpapers: Int
-        var dest: String
-        var sampleCount: Int
-        var libraryDirs: Int
-        var rotated: Int?
-        var candidates: Int?
-        var minPresets: [ResolutionPreset]?
-        var activeProfile: String?
-        var activeProfileModified: Bool?
-        var profiles: [ConfigProfile]?
-
-        var nextAutoDate: Date? { nextAuto.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
-        var rotationText: String? { RemoteState.rotationText(rotated: rotated, candidates: candidates) }
-
-        init(_ s: RemoteState) {
-            eyebrow = s.eyebrow
-            title = s.title
-            running = s.running
-            blocked = s.blocked
-            unmounted = s.unmounted
-            willDelete = s.willDelete
-            deleteNote = s.deleteNote
-            last = s.last
-            nextAuto = s.nextAuto
-            wallpapers = s.wallpapers
-            dest = s.dest
-            sampleCount = s.settings?.sampleCount ?? s.sampleCount
-            libraryDirs = s.libraryDirs
-            rotated = s.rotated
-            candidates = s.candidates
-            minPresets = s.settings?.minPresets
-            activeProfile = s.activeProfile
-            activeProfileModified = s.activeProfileModified
-            profiles = s.profiles
-        }
-    }
-
-    /// 运行中高频进度切片：仅由顶部横幅卡片内的进度子视图与停止按钮观察。
-    struct RunProgress: Equatable {
-        var stopping: Bool
-        var steps: [String]
-        var stage: String?
-        var fraction: Double
-        var label: String?
-        var lastLine: String?
-        var runDelete: Bool
-        var rejected: Int
-        var deleted: Int
-        var deleteFailed: Int
-
-        init(_ s: RemoteState) {
-            stopping = s.stopping
-            steps = s.steps
-            stage = s.stage
-            fraction = s.fraction
-            label = s.label
-            lastLine = s.lastLine
-            runDelete = s.runDelete
-            rejected = s.rejected
-            deleted = s.deleted
-            deleteFailed = s.deleteFailed
-        }
     }
 
     let macID: SavedMac.ID
@@ -149,8 +34,20 @@ final class RemoteSession {
     var runProgress: RunProgress?
     /// 正在等「换一批」「停止」的响应
     var busy = false
-    /// 上一次操作失败的原因（界面上弹提示）
-    var actionError: String?
+    /// 全局 UI 反馈（报错弹窗、提示气泡、全屏层深度），独立可观察以隔离瞬态提示变更
+    let feedback = SessionFeedback()
+    var actionError: String? {
+        get { feedback.actionError }
+        set { feedback.actionError = newValue }
+    }
+    var notice: String? {
+        get { feedback.notice }
+        set { feedback.notice = newValue }
+    }
+    var coverDepth: Int {
+        get { feedback.coverDepth }
+        set { feedback.coverDepth = newValue }
+    }
     /// 壁纸文件夹里的图（和桌面同样的顺序）；walls_rev 变了就重新拉
     var walls: [Wallpaper] = [] {
         didSet { rebuildWallIndex() }
@@ -171,6 +68,7 @@ final class RemoteSession {
 
     @ObservationIgnored private let store: MacStore
     @ObservationIgnored private var conn: RemoteConnection!
+    @ObservationIgnored let recordsCache = RecordsCache()
     /// 上次把快照写到磁盘的时间（运行中状态更新很密，最多 5 秒写一次）
     @ObservationIgnored var lastSnapshotSave = Date.distantPast
     /// 正在进行的拉壁纸列表任务（合并并发调用，避免旧响应晚到覆写新列表）
@@ -178,49 +76,17 @@ final class RemoteSession {
     @ObservationIgnored var refreshWallsGen = 0
     /// 批量整理 / 离线队列回放 / 批量确认删除进行中计数：期间抑制 SSE 逐条推送触发的中间 refreshWalls，结束后统一刷新一次
     @ObservationIgnored var batchDepth = 0
-    /// 顶部提示气泡的自动隐藏延时任务（新提示到来时取消旧任务，防止被提前清掉）
-    @ObservationIgnored var noticeTask: Task<Void, Never>?
-    /// 删除记录条件请求缓存（命中 304 时跳过全量传输、解码与落盘）
-    @ObservationIgnored var deletionsETag: String?
-    @ObservationIgnored var cachedDeletions: DeletionList?
     /// 正在保存的设置项（界面上对应那一行转圈）
     var savingSettings = false
     /// 正在下载 / 存到相册的那张
     var saving: String?
     /// 要打开大图的那张（从小组件点进来），概览页看到就打开
     var openRequest: String?
-    /// 一闪而过的提示（「已存到相册」），界面上显示两秒
-    var notice: String?
-    /// 当前叠在主标签之上的全屏页面数（大图预览 / 幻灯片）：用于决定全局报错弹窗和提示气泡由哪一层承接，避免被全屏层遮挡吞掉
-    var coverDepth = 0
     /// 离线时点的「移出 / 不再选」，连上电脑后自动处理（存在 UserDefaults 里，按 Mac 分开）
     var queued: [OfflineAction] = []
     var flushing = false
     /// 老用户已配对记录缺少 serverID / serviceName 时，首次连上后补齐一次
     @ObservationIgnored private var identityChecked = false
-
-    private func syncStateSlices() {
-        let nextHasState = state != nil
-        if hasState != nextHasState { hasState = nextHasState }
-        let nextHasSettings = state?.settings != nil
-        if hasSettings != nextHasSettings { hasSettings = nextHasSettings }
-        let nextRunning = state?.running == true
-        if isRunning != nextRunning { isRunning = nextRunning }
-        let nextUndo = state?.undoName
-        if serverUndoName != nextUndo { serverUndoName = nextUndo }
-        let nextPending = state?.pending ?? 0
-        if pendingCount != nextPending { pendingCount = nextPending }
-        let nextExcluded = state?.excluded ?? -1
-        if excludedCount != nextExcluded { excludedCount = nextExcluded }
-        let nextLastAt = state?.last?.at ?? 0
-        if lastRunAt != nextLastAt { lastRunAt = nextLastAt }
-        let nextSlice = state.map(SettingsSlice.init)
-        if settingsSlice != nextSlice { settingsSlice = nextSlice }
-        let nextDash = state.map(DashboardSlice.init)
-        if dashboardSlice != nextDash { dashboardSlice = nextDash }
-        let nextProg = state.flatMap { $0.running ? RunProgress($0) : nil }
-        if runProgress != nextProg { runProgress = nextProg }
-    }
 
     private func rebuildWallIndex() {
         var map: [String: Int] = [:]

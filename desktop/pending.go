@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"desktop/core"
@@ -17,6 +18,16 @@ import (
 // 壁纸文件夹在本地，图库（NAS）不在时看图、移出、撤销、不再选都照常能用；
 // 只有「删除图库里的原图」需要动网络卷。连不上时不报错，而是把这一条记进待办队列，
 // 并且这次连不上的原因也记下来：等图库连上（定时器每分钟检查一次挂载）自动校验、删除。
+
+// pendingQueueState 集中管理图库未连接时排队的原图删除队列与后台执行协调状态。
+type pendingQueueState struct {
+	pending         []core.PendingDelete
+	pendingBusy     bool // 正在后台执行队列
+	pendingShown    bool // 「待删除的原图」弹层
+	pendingMu       sync.Mutex
+	pendingCanceled map[string]bool // 后台 RunPending 执行期间被取消的路径
+	deletingWalls   map[string]bool // 正在后台删除 NAS 原图的壁纸路径，防重复点击
+}
 
 // loadPending 在启动时读队列（main.go 里调）。
 func (a *app) loadPending() { a.pending = core.LoadPending(a.paths.Pending) }
