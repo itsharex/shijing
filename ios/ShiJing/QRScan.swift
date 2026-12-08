@@ -114,6 +114,7 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
 private final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onCode: ((String) -> Void)?
     private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.love1017best.shijing.qr.session")
     private var preview: AVCaptureVideoPreviewLayer?
     private var fired = false
 
@@ -142,14 +143,15 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
 
     deinit {
         let s = session
-        Task.detached {
+        let q = sessionQueue
+        q.async {
             if s.isRunning { s.stopRunning() }
         }
     }
 
     private func stopSessionAsync() {
         let s = session
-        Task.detached {
+        sessionQueue.async {
             if s.isRunning { s.stopRunning() }
         }
     }
@@ -182,8 +184,11 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         view.layer.addSublayer(layer)
         preview = layer
 
-        // startRunning 会等相机准备好，别卡主线程
-        Task.detached { [session] in session.startRunning() }
+        // startRunning 会等相机准备好，放在专用串行队列上启停，避免快开快关时与 stopRunning 竞态
+        let s = session
+        sessionQueue.async {
+            if !s.isRunning { s.startRunning() }
+        }
     }
 
     private func showDenied(camera: Bool = true) {

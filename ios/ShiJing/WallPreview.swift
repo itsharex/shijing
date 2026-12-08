@@ -285,6 +285,7 @@ private struct PreviewCanvas: View {
     @State private var panStart: CGSize?
     @State private var flipped = false
     @State private var dismissed = false
+    @State private var pageGen = 0
     @State private var canvasSize: CGSize = .zero
     /// 系统打断手势（锁屏、下拉通知/控制中心、切后台）时 SwiftUI 不会调用 `.onEnded`，
     /// 但一定会把 `@GestureState` 复位为 false，借此检测并恢复被中断的拖动/缩放。
@@ -377,6 +378,7 @@ private struct PreviewCanvas: View {
             .simultaneousGesture(magnifyGesture(size))
         }
         .onChange(of: current) { _, _ in
+            pageGen &+= 1
             resetZoom()
             flipped = false
         }
@@ -489,6 +491,7 @@ private struct PreviewCanvas: View {
 
     private func cancelInFlightGestures(animated: Bool) {
         guard !dismissed else { return }
+        pageGen &+= 1
         let needsReset = axis != nil || dismissing || dragX != 0 || dragY != 0 || pinching || panStart != nil
         guard needsReset else { return }
         setAxis(nil)
@@ -527,6 +530,7 @@ private struct PreviewCanvas: View {
                 guard appIsActive else { return }
                 let t = v.translation
                 if axis == nil {
+                    pageGen &+= 1
                     if zoomed || pinching {
                         setAxis(.pan)
                     } else if abs(t.width) > abs(t.height) {
@@ -612,9 +616,12 @@ private struct PreviewCanvas: View {
             withAnimation(.spring(duration: 0.3)) { dragX = 0 }
             return
         }
+        pageGen &+= 1
+        let gen = pageGen
         withAnimation(.easeOut(duration: 0.2)) {
             dragX = -CGFloat(d) * (w + Self.pageGap)
         } completion: {
+            guard pageGen == gen else { return }
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) {

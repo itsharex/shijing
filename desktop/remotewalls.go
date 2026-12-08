@@ -137,7 +137,7 @@ func (rs *remoteServer) publishWalls(rev string, w *wallpapers, isSampleOnly fun
 	}
 	if body, err := json.Marshal(struct {
 		Rev   string       `json:"rev"`
-		Hero  string       `json:"hero"`
+		Hero  string       `json:"hero,omitempty"`
 		Items []remoteWall `json:"items"`
 	}{Rev: s.rev, Hero: s.hero, Items: s.list}); err == nil {
 		s.jsonBody = body

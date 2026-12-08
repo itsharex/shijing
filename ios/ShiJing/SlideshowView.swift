@@ -24,9 +24,11 @@ struct SlideshowView: View {
 
     @State var current: String
     @State private var shownImage: PlatformImage?
+    @State private var loadFailed = false
     @State private var wallNames: [String] = []
     @State private var order: [String] = []
     @State private var prefetchTask: Task<Void, Never>?
+    @State private var stepTask: Task<Void, Never>?
     @State var playing = true
     @State private var showHUD = true
     @State private var hudToken = 0
@@ -128,6 +130,14 @@ struct SlideshowView: View {
                             .clipped()
                             .id(current)
                             .transition(.opacity)
+                    } else if loadFailed {
+                        VStack(spacing: 8) {
+                            Image(systemName: session.offline ? "icloud.slash" : "photo.badge.exclamationmark")
+                                .font(.largeTitle)
+                            Text(session.offline ? "当前没有已缓存的图片" : "无法读取图片")
+                                .font(.headline)
+                        }
+                        .foregroundStyle(.white.opacity(0.72))
                     } else {
                         ProgressView().tint(.white)
                     }
@@ -262,6 +272,8 @@ struct SlideshowView: View {
         }
         .onDisappear {
             session.coverDepth = max(0, session.coverDepth - 1)
+            stepTask?.cancel()
+            stepTask = nil
             prefetchTask?.cancel()
             prefetchTask = nil
             setIdleTimerDisabled(false)
@@ -270,7 +282,8 @@ struct SlideshowView: View {
         .onChange(of: keepAwake) { syncIdleTimer() }
         .onChange(of: scenePhase) {
             syncIdleTimer()
-            if scenePhase != .active {
+            // 仅在真正切到后台时暂停播放；拉下控制/通知中心（.inactive）由播放 .task 和 syncIdleTimer 自动暂挂并在返回后恢复
+            if scenePhase == .background {
                 playing = false
             }
         }
@@ -285,10 +298,14 @@ struct SlideshowView: View {
             wallNames = newWalls.map(\.name)
             rebuildOrderIfNeeded(keeping: current)
         }
-        // 首张图片载入
+        // 首张图片载入：离线且首张未缓存时自动跳到下一张已缓存的图，全都没有则给出明确提示而非永久转圈
         .task {
-            await loadAndShow(name: current, animated: false)
-            schedulePrefetchNext(from: current)
+            if await loadAndShow(name: current, animated: false) {
+                schedulePrefetchNext(from: current)
+            } else {
+                await step(1, resetTimer: false)
+                if shownImage == nil { loadFailed = true }
+            }
         }
         // 自动播放循环：间隔 / 播放状态 / 手动切图变化时重置倒计时；自动切图不递增 playToken，避免取消自身预取任务
         .task(id: "\(playing)|\(intervalSec)|\(shuffle)|\(playToken)|\(scenePhase == .active)") {
@@ -319,7 +336,7 @@ struct SlideshowView: View {
                 let dx = v.translation.width
                 let dy = v.translation.height
                 if abs(dx) > abs(dy) && abs(dx) > 45 {
-                    Task { await step(dx < 0 ? 1 : -1) }
+                    triggerStep(dx < 0 ? 1 : -1)
                     pokeHUD()
                 } else if dy > 110 && abs(dy) > abs(dx) * 1.4 {
                     dismiss()
@@ -356,6 +373,12 @@ struct SlideshowView: View {
         order = SlideshowLogic.buildOrder(all: names, shuffle: shuffle, keeping: name)
     }
 
+    /// 手动切图入口：取消上一个未完成的切图加载，防止慢网下旧请求晚到覆写新目标。
+    func triggerStep(_ delta: Int) {
+        stepTask?.cancel()
+        stepTask = Task { await step(delta) }
+    }
+
     /// 向前或向后切图：离线遇到未缓存图片时自动跳过，载入完成后再平滑淡入淡出。
     /// `resetTimer` 仅在手动切图时为 true，自动播放切图不递增 `playToken`，且下一张预取在独立任务里运行不会被重置取消。
     func step(_ delta: Int, resetTimer: Bool = true) async {
@@ -376,6 +399,7 @@ struct SlideshowView: View {
         }
         guard let img else { return false }
         if Task.isCancelled { return false }
+        loadFailed = false
         if animated {
             withAnimation(.easeInOut(duration: 0.7)) {
                 current = name

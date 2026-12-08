@@ -466,8 +466,7 @@ func (rs *remoteServer) handleState(w http.ResponseWriter, r *http.Request, _ st
 
 // handleEvents 是 SSE 事件流：连上先发一次当前状态，之后状态变了就发，空闲时定期发注释行保活。
 func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ string) {
-	fl, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		writeErr(w, http.StatusInternalServerError, "不支持事件流")
 		return
 	}
@@ -500,7 +499,9 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 		if err != nil {
 			return false
 		}
-		fl.Flush()
+		if err := rc.Flush(); err != nil {
+			return false
+		}
 		return true
 	}
 	if !send() {
@@ -524,7 +525,9 @@ func (rs *remoteServer) handleEvents(w http.ResponseWriter, r *http.Request, _ s
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
 			}
-			fl.Flush()
+			if err := rc.Flush(); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -595,12 +598,26 @@ func cachedLocalIPs() []string {
 	return ips
 }
 
+// isVirtualInterface 过滤 VPN 隧道、虚拟机网桥与 Apple 点对点接口，避免扫码/手动地址优先拿到手机连不上的虚拟网卡 IP。
+func isVirtualInterface(ifc net.Interface) bool {
+	if ifc.Flags&net.FlagPointToPoint != 0 {
+		return true
+	}
+	name := strings.ToLower(ifc.Name)
+	for _, p := range []string{"utun", "tun", "tap", "bridge", "awdl", "llw", "anpi", "vmnet", "docker", "veth"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // localIPs 是本机的局域网 IPv4 地址，设置页上显示，Bonjour 找不到时手机可以手动填。
 func localIPs() []string {
 	var out []string
 	ifaces, _ := net.Interfaces()
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || isVirtualInterface(ifc) {
 			continue
 		}
 		addrs, _ := ifc.Addrs()

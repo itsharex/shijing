@@ -168,6 +168,7 @@ var fixedKeys = []struct{ combo, label string }{
 	{"Enter", "确认"},
 	{"Tab", "切换焦点"},
 	{"Cmd+1", "概览"}, {"Cmd+2", "图库"}, {"Cmd+3", "设置"}, {"Cmd+4", "删除记录"}, {"Cmd+5", "快捷键"},
+	{"Cmd+Alt+S", "展开 / 收起侧边栏"},
 	{"Cmd+,", "设置"},
 	{"Cmd+W", "关闭窗口（后台继续运行）"},
 	{"Cmd+Q", "退出"},

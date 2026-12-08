@@ -48,10 +48,11 @@ extension ImageStore {
             var used = prep.0
             let existing = prep.1
             var candidates: [(String, ImageKind)] = names.map { ($0, .thumb) }
-            if let hero = heroName ?? names.first { candidates.append((hero, .hero)) }
+            let effectiveHero = heroName.flatMap { $0.isEmpty ? nil : $0 }
+            if let hero = effectiveHero ?? names.first { candidates.append((hero, .hero)) }
             // 概览横幅会轮播整批：其余每张也存一份横幅图（1600 宽，每张约 200–300 KB）。
             // 旧版桌面端没给 hero 时手机横幅用大图，不存这一档
-            if let hero = heroName {
+            if let hero = effectiveHero {
                 candidates.append(contentsOf: names.filter { $0 != hero }.map { ($0, .hero) })
             }
             candidates.append(contentsOf: names.map { ($0, .image) })

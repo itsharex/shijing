@@ -114,7 +114,7 @@ extension SlideshowView {
     @ViewBuilder
     private var playbackButtons: some View {
         barIconButton("backward.fill", label: "上一张") {
-            Task { await step(-1) }
+            triggerStep(-1)
             pokeHUD()
         }
         barIconButton(playing ? "pause.fill" : "play.fill", label: playing ? "暂停" : "播放", active: playing) {
@@ -122,7 +122,7 @@ extension SlideshowView {
             pokeHUD()
         }
         barIconButton("forward.fill", label: "下一张") {
-            Task { await step(1) }
+            triggerStep(1)
             pokeHUD()
         }
     }

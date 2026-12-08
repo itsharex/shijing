@@ -149,10 +149,22 @@ struct DashboardView: View {
     private static let wideGap: CGFloat = 20
 
     private func openRequested() {
-        guard let name = session.openRequest, let w = session.wall(named: name) else { return }
+        guard let name = session.openRequest else { return }
+        guard let w = session.wall(named: name) else {
+            // 列表已拉到但目标壁纸不在当前批次：清掉过期请求，避免以后某批恰巧同名时误弹
+            if !session.walls.isEmpty {
+                session.openRequest = nil
+            }
+            return
+        }
         session.openRequest = nil
         showAll = false
-        previewing = w
+        if slideshowStart != nil {
+            pendingPreview = w
+            slideshowStart = nil
+        } else {
+            previewing = w
+        }
     }
 
     /// 顶部的横幅卡：背景轮播状态隔离在 `HeroCardContainer` 内，每 10 秒换图时不重建整个概览页和网格。

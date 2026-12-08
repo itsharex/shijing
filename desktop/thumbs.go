@@ -259,9 +259,12 @@ func (a *app) advanceHero() {
 		}
 		a.update(func() {
 			w := &a.walls
+			if w.dir != dir || a.wallsGen != gen {
+				return // 期间已切换目录或换了新一批，不能清除新批次的 sliding 标志
+			}
 			w.sliding = false
-			if w.dir != dir || a.wallsGen != gen || img == nil || !slices.Contains(w.all, path) {
-				return // 期间换了一批、移出了这张，或者后面几张都读不了
+			if img == nil || !slices.Contains(w.all, path) {
+				return // 期间移出了这张，或者后面几张都读不了
 			}
 			if path == w.heroPath {
 				w.slide, w.slideBlur, w.slidePath = nil, nil, ""

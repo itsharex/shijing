@@ -159,7 +159,7 @@ struct PairView: View {
         } catch APIError.server(let status, let msg) {
             error = msg
             code = ""
-            if status == 410 { requested = false } // 过期或被拒绝：重新请求
+            if status == 410 || status == 403 { requested = false } // 过期、被拒绝或输错超限：重新请求
         } catch {
             self.error = RemoteSession.describe(error)
         }

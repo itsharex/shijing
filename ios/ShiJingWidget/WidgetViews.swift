@@ -241,17 +241,23 @@ struct StatusView: View {
             Text(s.label ?? "").font(.caption).opacity(0.9).lineLimit(1)
         } else {
             subtitle(s).font(big ? .subheadline : .caption).opacity(0.9).lineLimit(1)
-            if let next = s.nextAutoDate, next > Date() {
+            if let next = s.nextAutoDate, next > entry.date {
                 Text("下次自动换 \(next.formatted(.dateTime.month().day().hour().minute()))")
                     .font(big ? .subheadline : .caption).opacity(0.9).lineLimit(1)
             }
         }
     }
 
+    private static func relativeText(_ date: Date, relativeTo ref: Date) -> String {
+        let f = RelativeDateTimeFormatter()
+        f.dateTimeStyle = .named
+        return f.localizedString(for: date, relativeTo: ref)
+    }
+
     @ViewBuilder
     private func subtitle(_ s: RemoteState) -> some View {
         if let l = s.last {
-            Text("上次 \(l.date.formatted(.relative(presentation: .named)))\(l.brief.map { " · " + $0 } ?? "")")
+            Text("上次 \(Self.relativeText(l.date, relativeTo: entry.date))\(l.brief.map { " · " + $0 } ?? "")")
         } else {
             Text("还没换过")
         }
@@ -368,7 +374,7 @@ struct StatusView: View {
                 if s.running, s.fraction >= 0 {
                     ProgressView(value: s.fraction)
                 } else if let l = s.last {
-                    Text("上次 \(l.date.formatted(.relative(presentation: .named)))").font(.caption2).lineLimit(1)
+                    Text("上次 \(Self.relativeText(l.date, relativeTo: entry.date))").font(.caption2).lineLimit(1)
                 }
             } else {
                 Text(entry.problem ?? "正在读取…").font(.caption2).lineLimit(2)
