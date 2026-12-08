@@ -51,9 +51,11 @@ type wallsSnapshot struct {
 
 // imgFlight 用于 handleWallImage 的单飞去重：并发请求同一张未缓存图片只解码和编码一次。
 type imgFlight struct {
-	done chan struct{}
-	data []byte
-	ok   bool
+	done    chan struct{}
+	cancel  chan struct{}
+	waiters int // 受 rs.imgFlightsMu 保护；降为 0 时关闭 cancel，取消排队或未开始的解码编码
+	data    []byte
+	ok      bool
 }
 
 // wallsRev 是壁纸列表的指纹：换了一批、移出了几张或横幅换了都会变。
@@ -224,54 +226,104 @@ func (rs *remoteServer) handleWallImage(width int, cached bool) func(http.Respon
 			rs.imgFlights = map[string]*imgFlight{}
 		}
 		fl, shared := rs.imgFlights[flightKey]
-		if !shared {
-			fl = &imgFlight{done: make(chan struct{})}
+		if shared {
+			fl.waiters++
+		} else {
+			fl = &imgFlight{done: make(chan struct{}), cancel: make(chan struct{}), waiters: 1}
 			rs.imgFlights[flightKey] = fl
 		}
 		rs.imgFlightsMu.Unlock()
 
-		if shared {
-			select {
-			case <-fl.done:
-			case <-r.Context().Done():
-				return
+		leaveFlight := func() {
+			rs.imgFlightsMu.Lock()
+			fl.waiters--
+			if fl.waiters <= 0 {
+				if rs.imgFlights[flightKey] == fl {
+					delete(rs.imgFlights, flightKey)
+				}
+				select {
+				case <-fl.cancel:
+				default:
+					close(fl.cancel)
+				}
 			}
-		} else {
+			rs.imgFlightsMu.Unlock()
+		}
+
+		if !shared {
 			go func() {
+				var cacheData []byte
 				defer func() {
 					rs.imgFlightsMu.Lock()
-					delete(rs.imgFlights, flightKey)
+					if rs.imgFlights[flightKey] == fl {
+						delete(rs.imgFlights, flightKey)
+					}
 					rs.imgFlightsMu.Unlock()
 					close(fl.done)
+					// 磁盘缓存写盘放在 decodeSem 与 fl.done 之后，不阻塞响应和解码槽位
+					if len(cacheData) > 0 && cached && cacheFile != "" {
+						if thumbCacheAsync {
+							go func(dst string, b []byte) {
+								thumbWriteSem <- struct{}{}
+								defer func() { <-thumbWriteSem }()
+								writeThumbCacheBytes(dst, b)
+							}(cacheFile, cacheData)
+						}
+					}
 				}()
-				rs.decodeSem <- struct{}{}
-				defer func() { <-rs.decodeSem }()
-				if cached && cacheFile != "" {
-					if data, err := os.ReadFile(cacheFile); err == nil && len(data) > 0 {
-						fl.data, fl.ok = data, true
-						return
+				canceled := func() bool {
+					select {
+					case <-fl.cancel:
+						return true
+					default:
+						return false
 					}
 				}
-				var out image.Image = loadScaled(path, width)
-				if out == nil {
+				select {
+				case rs.decodeSem <- struct{}{}:
+				case <-fl.cancel:
 					return
 				}
-				var buf bytes.Buffer
-				if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: thumbJPEGQuality}); err != nil {
+				var data []byte
+				var ok bool
+				func() {
+					defer func() { <-rs.decodeSem }()
+					if canceled() {
+						return
+					}
+					if cached && cacheFile != "" {
+						if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+							data, ok = b, true
+							return
+						}
+					}
+					var out image.Image = loadScaled(path, width)
+					if out == nil || canceled() {
+						return
+					}
+					var buf bytes.Buffer
+					if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: thumbJPEGQuality}); err != nil || canceled() {
+						return
+					}
+					data, ok = buf.Bytes(), true
+					cacheData = data
+				}()
+				if !ok {
 					return
 				}
-				data := buf.Bytes()
-				if cached && cacheFile != "" {
-					// 直接落盘已编码好的 JPEG 字节，避免二次编码
-					writeThumbCacheBytes(cacheFile, data)
+				// 测试模式（thumbCacheAsync=false）在响应返回前落盘，保持确定性；生产模式由上面的 defer 异步写盘
+				if !thumbCacheAsync && len(cacheData) > 0 && cached && cacheFile != "" {
+					writeThumbCacheBytes(cacheFile, cacheData)
 				}
 				fl.data, fl.ok = data, true
 			}()
-			select {
-			case <-fl.done:
-			case <-r.Context().Done():
-				return
-			}
+		}
+
+		select {
+		case <-fl.done:
+		case <-r.Context().Done():
+			leaveFlight()
+			return
 		}
 
 		if !fl.ok {

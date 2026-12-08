@@ -33,7 +33,8 @@ struct PreviewPage: View {
                 let shift = fill ? 0 : (fitInsets.top - fitInsets.bottom) / 2
                 Image(platformImage: img)
                     .resizable()
-                    .frame(width: s.width * scale, height: s.height * scale)
+                    .frame(width: s.width, height: s.height)
+                    .scaleEffect(scale)
                     .offset(x: offset.width, y: offset.height + shift)
             } else if tried {
                 VStack(spacing: 8) {

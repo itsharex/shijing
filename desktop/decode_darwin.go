@@ -4,6 +4,7 @@ package main
 
 import (
 	"image"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -71,23 +72,21 @@ func systemDecode(path string, width int) image.Image {
 	defer io.safeRelease(img)
 
 	w, h := io.imgW(img), io.imgH(img)
-	if w == 0 || h == 0 {
+	if w == 0 || h == 0 || w > 65536 || h > 65536 {
 		return nil
 	}
-	// 用 calloc 分配清零内存，避免含透明通道的 PNG/WebP/GIF 在透明区域露出未初始化杂色
-	buf := io.calloc(w*h, 4) // 位图上下文在 C 那边一直拿着这块内存，用 C 的堆内存，不用 Go 的切片
-	if buf == 0 {
-		return nil
-	}
-	defer io.free(buf)
-	ctx := io.ctxCreate(buf, w, h, 8, w*4, io.srgbCS, cgImageAlphaPremultipliedLast|cgBitmapByteOrder32Big)
+	// 直接把清零的 Go RGBA 缓冲 pin 住交给 CGBitmapContext 绘制，省去一次 C 堆 calloc 和整帧 memcpy
+	out := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	var pinner runtime.Pinner
+	pinner.Pin(&out.Pix[0])
+	defer pinner.Unpin()
+	ctx := io.ctxCreate(uintptr(unsafe.Pointer(&out.Pix[0])), w, h, 8, w*4, io.srgbCS, cgImageAlphaPremultipliedLast|cgBitmapByteOrder32Big)
 	if ctx == 0 {
 		return nil
 	}
 	io.draw(ctx, cgRect{W: float64(w), H: float64(h)}, img)
 	io.safeRelease(ctx)
-	out := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
-	copy(out.Pix, unsafe.Slice((*byte)(ptr(buf)), len(out.Pix)))
+	runtime.KeepAlive(out)
 	return out
 }
 
@@ -113,8 +112,6 @@ type imageIO struct {
 	csCreate   func(name uintptr) uintptr
 	ctxCreate  func(data uintptr, w, h, bpc, bpr uint, cs uintptr, info uint32) uintptr
 	draw       func(ctx uintptr, r cgRect, img uintptr)
-	calloc     func(count, size uint) uintptr
-	free       func(uintptr)
 
 	kWidth, kHeight, kOrient                 uintptr
 	kAlways, kTransform, kMaxSize, kCacheNow uintptr
@@ -159,7 +156,6 @@ func loadImageIO() *imageIO {
 		cf := open("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 		cg := open("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 		iio := open("/System/Library/Frameworks/ImageIO.framework/ImageIO")
-		libc := open("/usr/lib/libSystem.B.dylib")
 		// 常量是全局变量：Dlsym 拿到的是变量的地址，要再读一次才是 CFStringRef 本身
 		constant := func(lib uintptr, name string) uintptr {
 			addr, err := purego.Dlsym(lib, name)
@@ -190,8 +186,6 @@ func loadImageIO() *imageIO {
 		purego.RegisterLibFunc(&io.csCreate, cg, "CGColorSpaceCreateWithName")
 		purego.RegisterLibFunc(&io.ctxCreate, cg, "CGBitmapContextCreate")
 		purego.RegisterLibFunc(&io.draw, cg, "CGContextDrawImage")
-		purego.RegisterLibFunc(&io.calloc, libc, "calloc")
-		purego.RegisterLibFunc(&io.free, libc, "free")
 		io.kWidth = constant(iio, "kCGImagePropertyPixelWidth")
 		io.kHeight = constant(iio, "kCGImagePropertyPixelHeight")
 		io.kOrient = constant(iio, "kCGImagePropertyOrientation")

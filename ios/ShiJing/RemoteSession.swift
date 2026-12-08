@@ -176,6 +176,8 @@ final class RemoteSession {
     /// 正在进行的拉壁纸列表任务（合并并发调用，避免旧响应晚到覆写新列表）
     @ObservationIgnored var refreshWallsTask: Task<Bool, Never>?
     @ObservationIgnored var refreshWallsGen = 0
+    /// 批量整理 / 离线队列回放 / 批量确认删除进行中计数：期间抑制 SSE 逐条推送触发的中间 refreshWalls，结束后统一刷新一次
+    @ObservationIgnored var batchDepth = 0
     /// 顶部提示气泡的自动隐藏延时任务（新提示到来时取消旧任务，防止被提前清掉）
     @ObservationIgnored var noticeTask: Task<Void, Never>?
     /// 删除记录条件请求缓存（命中 304 时跳过全量传输、解码与落盘）
@@ -417,7 +419,7 @@ final class RemoteSession {
             if !(wasRunning && !s.running) {
                 Task { await refreshRecordsCache() }
             }
-        } else if s.wallsRev != wallsRev {
+        } else if s.wallsRev != wallsRev, batchDepth == 0 {
             Task { await refreshWalls() }
         }
     }

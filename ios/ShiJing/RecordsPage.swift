@@ -283,6 +283,7 @@ struct DeletionsView: View {
     @State private var error: String?
     /// 显示的是存下来的副本时，那份是什么时候同步的
     @State private var syncedAt: Date?
+    @Environment(\.isTabActive) private var tabActive
     /// 选中的标签：空着就是全部
     @State private var kinds: Set<Kind> = []
     /// 折叠起来的日期（默认都展开）
@@ -390,8 +391,11 @@ struct DeletionsView: View {
                 ProgressView()
             }
         }
-        // 连上 / 断开、以及电脑换完一批（lastRunAt 变了）都重新取一次
-        .task(id: "\(session.offline)|\(session.lastRunAt)") { await load() }
+        // 仅在记录页激活时响应状态变化，避免离屏时重复请求并在主线程按天分组全量删除记录
+        .task(id: "\(tabActive)|\(session.offline)|\(session.lastRunAt)") {
+            guard tabActive else { return }
+            await load()
+        }
         .onChange(of: kinds) { _, _ in rebuildGroups() }
         .refreshable { await load() }
     }
@@ -500,6 +504,7 @@ struct ExcludedView: View {
     @State private var restoring: Set<String> = []
     /// 显示的是存下来的副本时，那份是什么时候同步的
     @State private var syncedAt: Date?
+    @Environment(\.isTabActive) private var tabActive
 
     var body: some View {
         Group {
@@ -572,8 +577,11 @@ struct ExcludedView: View {
             Button("全部恢复") { Task { await restore(nil) } }
             Button("取消", role: .cancel) {}
         }
-        // 连上 / 断开、电脑换完一批、或不再选名单数量变化时都重新取一次
-        .task(id: "\(session.offline)|\(session.lastRunAt)|\(session.excludedCount)") { await load() }
+        // 仅在记录页激活时响应状态变化，避免切在概览/设置页时离屏重复拉取不再选名单
+        .task(id: "\(tabActive)|\(session.offline)|\(session.lastRunAt)|\(session.excludedCount)") {
+            guard tabActive else { return }
+            await load()
+        }
         .refreshable { await load() }
     }
 

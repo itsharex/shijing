@@ -160,21 +160,23 @@ enum TimelineMaker {
         var client: APIClient?
         // App 里打开了离线模式（或只有蜂窝网络且打开了「使用蜂窝网络时离线」）：不发请求，直接用缓存
         let held = await OfflinePrefs.holdNow()
+        let reqTimeout: TimeInterval = preview ? 2.0 : fastTimeout
         do {
             if held { throw CancellationError() }
             var c = try mac.client()
             let state: RemoteState
             do {
-                state = try await c.state(timeout: fastTimeout)
+                state = try await c.state(timeout: reqTimeout)
             } catch {
-                // 旧 IP 连不上时在剩余预算内短时按 Bonjour 寻找新地址，核对后回写共享钥匙串并重试
-                if MacRelocator.isNetworkFailure(error),
+                // 旧 IP 连不上时在剩余预算内短时按 Bonjour 寻找新地址，核对后回写共享钥匙串并重试；
+                // 小组件画廊预览（preview）跳过 Bonjour 扫描，避免阻塞画廊并拉高并发内存。
+                if !preview, MacRelocator.isNetworkFailure(error),
                    let recovered = await MacRelocator.recoverCurrentMac(mac, timeout: 3.0) {
                     mac = recovered
                     key = mac.cacheKey
                     altKey = legacyKey != key ? legacyKey : nil
                     c = try mac.client()
-                    state = try await c.state(timeout: fastTimeout)
+                    state = try await c.state(timeout: reqTimeout)
                 } else {
                     throw error
                 }
@@ -187,7 +189,7 @@ enum TimelineMaker {
                 if let cachedList, let rev = state.wallsRev, !rev.isEmpty, cachedList.rev == rev {
                     list = cachedList
                 } else {
-                    list = (try? await c.wallpapers(timeout: fastTimeout)) ?? cachedList
+                    list = (try? await c.wallpapers(timeout: reqTimeout)) ?? cachedList
                 }
             } else {
                 list = cachedList
@@ -274,8 +276,9 @@ enum TimelineMaker {
             entries.append(e)
         }
 
-        // 2.1 缓存池子还小的时候，用剩下的时间再存几张进来：池子越大，短间隔轮换的选择越多
-        if client != nil, cachedNames.count < poolTarget {
+        // 2.1 缓存池子还小的时候，用剩下的时间再存几张进来：池子越大，短间隔轮换的选择越多。
+        // 小组件画廊预览（preview）只需要 1 张图，不跑 8 张补池和缓存清理，防止多个尺寸并发预览撞上 30MB 内存上限。
+        if !preview, client != nil, cachedNames.count < poolTarget {
             for name in allNames where !dirIndex.hasImage(key, legacyKey: altKey, name, px) {
                 guard newDownloads < maxNewDownloads, Date() < deadline else { break }
                 newDownloads += 1
@@ -304,7 +307,9 @@ enum TimelineMaker {
         } else {
             min(end, now.addingTimeInterval(photo ? 6 * 3600 : 30 * 60))
         }
-        WidgetCache.prune(keep: max(Self.poolTarget, allNames.count), activeKey: key, online: client != nil, index: dirIndex)
+        if !preview {
+            WidgetCache.prune(keep: max(Self.poolTarget, allNames.count), activeKey: key, online: client != nil, index: dirIndex)
+        }
         return Timeline(entries: entries, policy: .after(next))
     }
 

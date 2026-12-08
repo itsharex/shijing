@@ -42,21 +42,24 @@ struct OfflineCacheSection: View {
                 cacheRow(.image, "大图缓存", "查看大图时用的高清预览图。\n已经存了原图的直接从本地原图解码，不再重复下载。")
                 cacheRow(.original, "原图缓存", "图库里的原始文件。\n打开「保存原图」后会提前下载，离线也能存相册或分享。")
 
-                HStack {
-                    if store.prefetching { ProgressView().controlSize(.small) }
-                    Text(statusText).foregroundStyle(.secondary)
-                    Spacer()
-                    if store.prefetching {
-                        Button("暂停") {
+                if tabActive && isVisible {
+                    OfflinePrefetchStatusRow(
+                        session: session,
+                        missing: missing,
+                        onPause: {
                             store.pausePrefetch()
                             refresh()
-                        }
-                    } else {
-                        Button("补齐") {
+                        },
+                        onFill: {
                             store.prefetch(session, force: true)
                             refresh()
-                        }
-                        .disabled(session.offline || session.walls.isEmpty || (!missing && !store.prefetchHitLimit))
+                        },
+                        onProgressTick: { refresh(fullScan: false) }
+                    )
+                } else {
+                    HStack {
+                        Text(missing ? "尚未缓存完" : "全部存好了").foregroundStyle(.secondary)
+                        Spacer()
                     }
                 }
 
@@ -114,13 +117,6 @@ struct OfflineCacheSection: View {
             .onChange(of: store.prefetching) { _, running in
                 if !running, isVisible && tabActive { refresh(fullScan: false) }
             }
-            .onChange(of: store.prefetchDone) { _, new in
-                // 存的过程中不用每张都数一遍文件，隔一阵更新一次；清零或重置为 0 时不触发额外扫描
-                if isVisible && tabActive && new > 0 && new % 20 == 0 { refresh(fullScan: false) }
-            }
-            .onChange(of: store.prefetchOriginalDone) { _, new in
-                if isVisible && tabActive && new > 0 && new % 20 == 0 { refresh(fullScan: false) }
-            }
             .onDisappear {
                 isVisible = false
                 refreshTask?.cancel()
@@ -146,20 +142,6 @@ struct OfflineCacheSection: View {
         let size = bytes(d.bytes)
         guard total > 0 else { return "—" }
         return "\(d.inBatch) / \(total) 张 · \(size)"
-    }
-
-    private var statusText: String {
-        if store.prefetching {
-            // 大图存完再存原图，两段各按「这一批多少张」算，别把两个数加起来（400 张的批次写 800 会让人以为存多了）
-            if store.prefetchDone < store.prefetchTotal {
-                return "正在缓存大图 \(store.prefetchDone) / \(store.prefetchTotal) 张"
-            }
-            return "正在缓存原图 \(store.prefetchOriginalDone) / \(store.prefetchTotal) 张"
-        }
-        if store.prefetchHitLimit { return "已达缓存上限，其余图片未缓存" }
-        if store.prefetchPaused { return "已暂停" }
-        if missing { return "尚未缓存完" }
-        return "全部存好了"
     }
 
     private var fraction: Double {
@@ -193,5 +175,52 @@ struct OfflineCacheSection: View {
                 otherMacsForID = macUUID
             }
         }
+    }
+}
+
+/// 仅在「设置 › 这台手机」可见且处于活动标签页时挂载的预取状态行：
+/// 将高频变化的 `prefetchDone` / `prefetchOriginalDone` 订阅隔离在此，避免设置页离屏时每缓存一张图都重算整组 Section。
+private struct OfflinePrefetchStatusRow: View {
+    let session: RemoteSession
+    let missing: Bool
+    let onPause: () -> Void
+    let onFill: () -> Void
+    let onProgressTick: () -> Void
+
+    private var store: ImageStore { .shared }
+
+    var body: some View {
+        HStack {
+            if store.prefetching { ProgressView().controlSize(.small) }
+            Text(statusText).foregroundStyle(.secondary)
+            Spacer()
+            if store.prefetching {
+                Button("暂停", action: onPause)
+            } else {
+                Button("补齐", action: onFill)
+                    .disabled(session.offline || session.walls.isEmpty || (!missing && !store.prefetchHitLimit))
+            }
+        }
+        .onChange(of: store.prefetchDone) { _, new in
+            // 存的过程中不用每张都数一遍文件，隔一阵更新一次；清零或重置为 0 时不触发额外扫描
+            if new > 0 && new % 20 == 0 { onProgressTick() }
+        }
+        .onChange(of: store.prefetchOriginalDone) { _, new in
+            if new > 0 && new % 20 == 0 { onProgressTick() }
+        }
+    }
+
+    private var statusText: String {
+        if store.prefetching {
+            // 大图存完再存原图，两段各按「这一批多少张」算，别把两个数加起来（400 张的批次写 800 会让人以为存多了）
+            if store.prefetchDone < store.prefetchTotal {
+                return "正在缓存大图 \(store.prefetchDone) / \(store.prefetchTotal) 张"
+            }
+            return "正在缓存原图 \(store.prefetchOriginalDone) / \(store.prefetchTotal) 张"
+        }
+        if store.prefetchHitLimit { return "已达缓存上限，其余图片未缓存" }
+        if store.prefetchPaused { return "已暂停" }
+        if missing { return "尚未缓存完" }
+        return "全部存好了"
     }
 }

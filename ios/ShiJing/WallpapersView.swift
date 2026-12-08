@@ -92,7 +92,6 @@ struct WallGrid: View {
             showNumber: rows == nil,
             selecting: selecting,
             isSelected: selecting && selected.contains(w.name),
-            isActing: session.acting == w.name,
             confirmDelete: $confirmDelete,
             onTap: {
                 if let onOpen { onOpen(w) } else { previewing = w }
@@ -102,7 +101,8 @@ struct WallGrid: View {
     }
 }
 
-/// 单个壁纸缩略图格子：接收标量 `isSelected` / `isActing`，多选勾选单张时不波及网格内其余格子。
+/// 单个壁纸缩略图格子：接收标量 `isSelected`，并将 `session.acting` 订阅隔离到子视图，
+/// 避免在线批量移出或单张操作时 `WallGrid` 整表重绘。
 /// 删除确认挂在每个格子自身上，确保 iPad / Duo regular 宽度上 popover 锚点紧贴长按的格子。
 private struct WallTileView: View {
     let session: RemoteSession
@@ -111,7 +111,6 @@ private struct WallTileView: View {
     let showNumber: Bool
     let selecting: Bool
     let isSelected: Bool
-    let isActing: Bool
     @Binding var confirmDelete: Wallpaper?
     let onTap: () -> Void
     let onSelect: ((Wallpaper) -> Void)?
@@ -171,16 +170,27 @@ private struct WallTileView: View {
                     if isSelected {
                         RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
                     }
-                    if isActing {
-                        RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.4))
-                        ProgressView().tint(.white)
-                    }
+                    WallActingOverlay(session: session, name: wall.name)
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(wall.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct WallActingOverlay: View {
+    let session: RemoteSession
+    let name: String
+
+    var body: some View {
+        if session.acting == name {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.4))
+                ProgressView().tint(.white)
+            }
+        }
     }
 }
 

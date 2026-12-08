@@ -111,7 +111,11 @@ extension RemoteSession {
     func flushOfflineActions() async {
         guard !flushing, queued.contains(where: { $0.kind != .delete }), connection == .live else { return }
         flushing = true
-        defer { flushing = false }
+        batchDepth += 1
+        defer {
+            flushing = false
+            batchDepth = max(0, batchDepth - 1)
+        }
         // 先拉一份电脑上现在的列表，拉不到（这一下连不上）就整轮都不动，等下次
         guard await refreshWalls(force: true) else { return }
         var applied = 0
@@ -180,6 +184,9 @@ extension RemoteSession {
         }
         if applied > 0 {
             remember(wallsChanged: true)
+            if connection == .live, state?.wallsRev != wallsRev {
+                await refreshWalls()
+            }
             Task { await refreshRecordsCache() } // 「不再选」的名单变了
         }
         var msg = ""
@@ -263,6 +270,8 @@ extension RemoteSession {
         guard !blockedByRun() else { return }
         let items = queuedDeletes
         guard !items.isEmpty else { return }
+        batchDepth += 1
+        defer { batchDepth = max(0, batchDepth - 1) }
         guard await refreshWalls(force: true) else {
             actionError = "无法连接到电脑，先不删除，下次再确认"
             return

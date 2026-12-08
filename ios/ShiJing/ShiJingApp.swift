@@ -123,22 +123,29 @@ struct RootView: View {
             tab = target
             NotificationRouter.shared.tab = nil
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { oldPhase, phase in
             #if DEBUG
             if RemoteSession.demoMode != nil { return }
             #endif
             switch phase {
             case .active:
-                store.syncFromCurrentMac()
-                if let cur = store.selected {
-                    session?.syncMac(cur)
-                }
                 discovery.setPaused(false)
                 session?.endBackground(disconnect: false)
-                session?.start()
+                // 控制中心 / 通知中心 / 分享面板等短暂 .inactive 返回时若 SSE 仍健康，不再读钥匙串或断流重连
+                let needsReconnect = oldPhase == .background
+                    || session?.paused == true
+                    || session?.connection != .live
+                if needsReconnect {
+                    store.syncFromCurrentMac()
+                    if let cur = store.selected {
+                        session?.syncMac(cur)
+                    }
+                    session?.start()
+                }
             case .background:
                 discovery.setPaused(true)
                 session?.enterBackground()
+                ImageStore.shared.cancelPrefetch()
                 ImageStore.shared.purgeLargeMemoryCache()
             default:
                 break

@@ -246,4 +246,13 @@ final class RemoteSessionTests: XCTestCase {
         ImageStore.shared.clear(macID: id)
         await ImageStore.shared.waitForClear()
     }
+
+    func testMacRelocatorNetworkFailureFiltering() {
+        XCTAssertFalse(MacRelocator.isNetworkFailure(CancellationError()))
+        XCTAssertFalse(MacRelocator.isNetworkFailure(URLError(.cancelled)))
+        XCTAssertFalse(MacRelocator.isNetworkFailure(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(MacRelocator.isNetworkFailure(APIError.server(status: 500, message: "err")))
+        XCTAssertTrue(MacRelocator.isNetworkFailure(URLError(.cannotConnectToHost)))
+        XCTAssertTrue(MacRelocator.isNetworkFailure(URLError(.timedOut)))
+    }
 }

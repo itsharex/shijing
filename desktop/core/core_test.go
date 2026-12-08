@@ -1297,5 +1297,36 @@ func TestRunPendingWithTimeoutNormalAndVolumeKey(t *testing.T) {
 	}
 }
 
+// 超过并发阈值（16 个文件）的单目录增量扫描应通过并行 lstat 准确聚合最新 mtime。
+func TestSortImagesIncrementalParallelLstatLargeDir(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "big")
+	stateFile := filepath.Join(root, "state.json")
+	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	var lastFile string
+	for i := range 32 {
+		p := filepath.Join(lib, fmt.Sprintf("img_%02d.png", i))
+		writePNG(t, p, 80, 40)
+		mt := base.Add(time.Duration(i) * time.Second)
+		_ = os.Chtimes(p, mt, mt)
+		lastFile = p
+	}
+
+	r1 := SortImages(SortOptions{Sources: []string{lib}, MinWidth: tw, MinHeight: th, Incremental: true, StateFile: stateFile}, quiet)
+	if r1.Images != 32 || r1.Skipped != 0 {
+		t.Fatalf("首次扫描应检查 32 张: %+v", r1)
+	}
+	r2 := SortImages(SortOptions{Sources: []string{lib}, MinWidth: tw, MinHeight: th, Incremental: true, StateFile: stateFile}, quiet)
+	if r2.Skipped != 1 {
+		t.Fatalf("未改动时第二次扫描应跳过: %+v", r2)
+	}
+	newer := base.Add(5 * time.Minute)
+	_ = os.Chtimes(lastFile, newer, newer)
+	r3 := SortImages(SortOptions{Sources: []string{lib}, MinWidth: tw, MinHeight: th, Incremental: true, StateFile: stateFile}, quiet)
+	if r3.Skipped != 0 || r3.Images != 32 {
+		t.Fatalf("单个文件 mtime 更新后应重新检查: %+v", r3)
+	}
+}
+
 
 

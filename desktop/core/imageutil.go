@@ -184,6 +184,10 @@ func walkStopTreeSkip(root string, wantMtime bool, skipDir func(dir string) bool
 		done        chan struct{}
 	}
 	sem := make(chan struct{}, metaWorkers)
+	var statSem chan struct{}
+	if wantMtime {
+		statSem = make(chan struct{}, metaWorkers)
+	}
 	var wg sync.WaitGroup
 	var read func(n *node)
 	read = func(n *node) {
@@ -197,9 +201,13 @@ func walkStopTreeSkip(root string, wantMtime bool, skipDir func(dir string) bool
 			<-sem
 			return
 		}
-		dirs, files, descend, selfMtime, err := readDirSplitMtime(n.path, wantMtime, stopped)
+		entries, err := os.ReadDir(n.path)
 		<-sem
-		if err == nil && !stopped() {
+		if err != nil || stopped() {
+			return
+		}
+		dirs, files, descend, selfMtime := splitDirEntriesMtime(n.path, entries, wantMtime, statSem, stopped)
+		if !stopped() {
 			n.ok, n.dirs, n.files, n.selfMtime = true, dirs, files, selfMtime
 			for _, d := range descend {
 				if stopped() {
@@ -283,17 +291,15 @@ func isIgnoredEntry(name string) bool {
 	return strings.HasPrefix(name, "._") || ignoredNames[name]
 }
 
-// readDirSplitMtime 读一个目录，按 os.walk 的方式分出子目录（含指向目录的软链接）、文件，
+// splitDirEntriesMtime 按 os.walk 的方式把 ReadDir 结果分出子目录（含指向目录的软链接）、文件，
 // 以及需要下钻的子目录（不含软链接），跳过已知的系统/NAS 噪声条目。
-// wantMtime 为 true 时同步统计目录内所有非噪声非目录条目（含软链接本身，与原 dirMtimeNano 一致）的最新 mtime。
-func readDirSplitMtime(dir string, wantMtime bool, stopped func() bool) (dirs, files, descend []string, selfMtime int64, err error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, nil, nil, 0, err
-	}
+// wantMtime 为 true 时同步统计目录内所有非噪声非目录条目的最新 mtime；
+// 单目录文件较多时借共享 statSem 并发执行 lstat，避免含数千张图的平坦 NAS 目录退化为串行 RTT。
+func splitDirEntriesMtime(dir string, entries []fs.DirEntry, wantMtime bool, statSem chan struct{}, stopped func() bool) (dirs, files, descend []string, selfMtime int64) {
+	var statTargets []fs.DirEntry
 	for _, e := range entries {
 		if stopped != nil && stopped() {
-			return nil, nil, nil, 0, nil
+			return nil, nil, nil, 0
 		}
 		name := e.Name()
 		if isIgnoredEntry(name) {
@@ -301,11 +307,7 @@ func readDirSplitMtime(dir string, wantMtime bool, stopped func() bool) (dirs, f
 		}
 		isDir := e.IsDir()
 		if wantMtime && !isDir {
-			if info, ierr := e.Info(); ierr == nil {
-				if m := info.ModTime().UnixNano(); m > selfMtime {
-					selfMtime = m
-				}
-			}
+			statTargets = append(statTargets, e)
 		}
 		if !isDir && e.Type()&fs.ModeSymlink != 0 {
 			// os.walk 用 entry.is_dir()（跟随软链接）分类，但 followlinks=False 不下钻
@@ -321,7 +323,57 @@ func readDirSplitMtime(dir string, wantMtime bool, stopped func() bool) (dirs, f
 			files = append(files, name)
 		}
 	}
-	return dirs, files, descend, selfMtime, nil
+	if wantMtime && len(statTargets) > 0 {
+		if len(statTargets) <= 16 || statSem == nil {
+			for _, e := range statTargets {
+				if stopped != nil && stopped() {
+					return nil, nil, nil, 0
+				}
+				if info, ierr := e.Info(); ierr == nil {
+					if m := info.ModTime().UnixNano(); m > selfMtime {
+						selfMtime = m
+					}
+				}
+			}
+		} else {
+			workers := min(cap(statSem), len(statTargets))
+			var next atomic.Int64
+			var maxMtime atomic.Int64
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					var localMax int64
+					for {
+						if stopped != nil && stopped() {
+							break
+						}
+						idx := int(next.Add(1) - 1)
+						if idx >= len(statTargets) {
+							break
+						}
+						statSem <- struct{}{}
+						info, ierr := statTargets[idx].Info()
+						<-statSem
+						if ierr == nil {
+							if m := info.ModTime().UnixNano(); m > localMax {
+								localMax = m
+							}
+						}
+					}
+					for cur := maxMtime.Load(); localMax > cur; cur = maxMtime.Load() {
+						if maxMtime.CompareAndSwap(cur, localMax) {
+							break
+						}
+					}
+				}()
+			}
+			wg.Wait()
+			selfMtime = maxMtime.Load()
+		}
+	}
+	return dirs, files, descend, selfMtime
 }
 
 // resolvePath 等价于 Path.resolve()（strict=False）：解析存在的那部分路径里的软链接，

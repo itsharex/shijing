@@ -166,6 +166,7 @@ type app struct {
 	delList      ui.ListState
 	delHeadH     float32
 	delView      deletedViewCache
+	excludedList ui.ListState
 	winVisible   atomic.Bool // 主窗口是否可见（background.go / main.go 维护），隐藏时跳过 10s 横幅唤醒
 	running       bool
 	confirmingRun bool // 运行前删除原图确认框正在显示：防止重复触发叠弹

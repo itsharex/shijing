@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"desktop/core"
@@ -285,13 +286,28 @@ func (a *app) deletedListItem(c *ui.Context, it deletedListRow) {
 	})
 }
 
+const excludedInlineMax = 12
+
 // excludedSection 是图库页底部的排除名单：在概览页缩略图上「不再选它」的原图，可以恢复。
+// 条目较少时自然展开，较多时走 ui.List 虚拟化，避免几百条名单每帧全量重建节点。
 func (a *app) excludedSection(c *ui.Context) {
 	t := c.Theme()
 	if len(a.cfg.Excluded) == 0 {
 		return
 	}
 	c.Key("excluded")
+	renderRow := func(p string) {
+		c.Key(p)
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(7, 14).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, filepath.Base(p)).Font("Menlo").FontSize(12).SingleLine()
+				ui.Text(c, tildify(filepath.Dir(p))).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(p)
+			})
+			ui.Button(c, "恢复").Label("恢复 " + filepath.Base(p)).OnClick(func() {
+				a.cfg.Excluded = slices.DeleteFunc(a.cfg.Excluded, func(item string) bool { return item == p })
+			})
+		})
+	}
 	ui.Column(c).Gap(10).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(28, 28).Radius(8).Center().Background(t.TextMuted.Alpha(0.12)).Children(func() {
@@ -304,18 +320,17 @@ func (a *app) excludedSection(c *ui.Context) {
 			ui.Button(c, "全部恢复").OnClick(func() { a.cfg.Excluded = []string{} })
 		})
 		panel(c).Padding(4, 0).Children(func() {
-			for i, p := range a.cfg.Excluded {
-				c.Key(p)
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(7, 14).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, filepath.Base(p)).Font("Menlo").FontSize(12).SingleLine()
-						ui.Text(c, tildify(filepath.Dir(p))).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(p)
-					})
-					ui.Button(c, "恢复").Label("恢复 " + filepath.Base(p)).OnClick(func() {
-						a.cfg.Excluded = append(a.cfg.Excluded[:i:i], a.cfg.Excluded[i+1:]...)
-					})
-				})
+			if len(a.cfg.Excluded) <= excludedInlineMax {
+				for _, p := range a.cfg.Excluded {
+					renderRow(p)
+				}
+				return
 			}
+			ui.List(c, &a.excludedList, len(a.cfg.Excluded), func(i int) {
+				if i >= 0 && i < len(a.cfg.Excluded) {
+					renderRow(a.cfg.Excluded[i])
+				}
+			}).Height(360)
 		})
 	})
 }

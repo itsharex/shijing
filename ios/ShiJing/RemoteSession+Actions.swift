@@ -365,6 +365,8 @@ extension RemoteSession {
         if offline {
             return enqueueBatch(exclude ? .exclude : .remove, items)
         }
+        batchDepth += 1
+        defer { batchDepth = max(0, batchDepth - 1) }
         var done = 0
         for w in items {
             if Task.isCancelled { break }

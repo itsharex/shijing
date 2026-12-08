@@ -145,8 +145,11 @@ final class RemoteConnection {
         }
     }
 
-    /// 开始（或重新开始）保持连接。App 回到前台时调用。
-    func start(demoMode: Bool = false) {
+    /// 开始（或重新开始）保持连接。App 回到前台时调用；若 SSE 已经在线且未暂停，默认保持现流不断开（`force: true` 才强行重连）。
+    func start(demoMode: Bool = false, force: Bool = false) {
+        if !force, !paused, hold == nil, task != nil, hooks.currentConnection() == .live {
+            return
+        }
         paused = false
         if hold != nil { applyHold(); return }
         // 开了「使用蜂窝网络时离线」且 pathMonitor 尚未给出首帧：短暂等待首帧，避免冷启动先发起一次蜂窝连接
@@ -230,7 +233,7 @@ final class RemoteConnection {
         lastRelocateAt = .distantPast
         if !paused, hold == nil, !networkDown, !isUnpaired {
             hooks.onConnectionChange(.connecting)
-            start()
+            start(force: true)
         }
     }
 

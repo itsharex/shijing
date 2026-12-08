@@ -150,20 +150,24 @@ func (p imagePool) sample(n int, balanceFirst bool, r *rand.Rand) []sourceImage 
 	return sel
 }
 
-// directImagesSig 计算单个目录内图片列表的轻量签名（文件名、大小、修改时间）。
-// 任何图片增删、改名或内容变化都会改变签名；任一文件 stat 失败则返回空字符串。
-func directImagesSig(imgs []sourceImage) string {
+type imgMeta struct {
+	size  int64
+	mtime int64
+	ok    bool
+}
+
+// hashImagesMeta 把单目录图片元信息按遍历顺序哈希为签名；任一文件 stat 失败返回空字符串。
+func hashImagesMeta(imgs []sourceImage, metas []imgMeta) string {
 	h := fnv.New64a()
 	var buf [16]byte
-	for _, img := range imgs {
-		info, err := os.Lstat(img.path)
-		if err != nil {
+	for i, img := range imgs {
+		if !metas[i].ok {
 			return ""
 		}
 		h.Write([]byte(filepath.Base(img.path)))
 		h.Write([]byte{0})
-		binary.LittleEndian.PutUint64(buf[:8], uint64(info.Size()))
-		binary.LittleEndian.PutUint64(buf[8:], uint64(info.ModTime().UnixNano()))
+		binary.LittleEndian.PutUint64(buf[:8], uint64(metas[i].size))
+		binary.LittleEndian.PutUint64(buf[8:], uint64(metas[i].mtime))
 		h.Write(buf[:])
 	}
 	return strconv.FormatUint(h.Sum64(), 16)
@@ -287,12 +291,36 @@ func scanImagesCached(sources []string, filter map[string]bool, minW, minH int, 
 			}
 			state = sorterState{Thresholds: &th}
 		}
-		parallelForStop(len(checkIdxs), metaWorkers, stop, func(n int) {
-			idx := checkIdxs[n]
-			sigs[idx] = directImagesSig(scanned[idx].imgs)
+		// 把所有仅采样目录的图片展平后统一并发 Lstat，避免少量大目录退化为串行 SMB RTT
+		type statJob struct {
+			dPos int
+			iPos int
+			path string
+		}
+		metas := make([][]imgMeta, len(checkIdxs))
+		var totalImgs int
+		for dPos, idx := range checkIdxs {
+			n := len(scanned[idx].imgs)
+			metas[dPos] = make([]imgMeta, n)
+			totalImgs += n
+		}
+		jobs := make([]statJob, 0, totalImgs)
+		for dPos, idx := range checkIdxs {
+			for iPos, img := range scanned[idx].imgs {
+				jobs = append(jobs, statJob{dPos: dPos, iPos: iPos, path: img.path})
+			}
+		}
+		parallelForStop(len(jobs), metaWorkers, stop, func(n int) {
+			j := jobs[n]
+			if info, err := os.Lstat(j.path); err == nil {
+				metas[j.dPos][j.iPos] = imgMeta{size: info.Size(), mtime: info.ModTime().UnixNano(), ok: true}
+			}
 		})
 		if stopped() {
 			return imagePool{}
+		}
+		for dPos, idx := range checkIdxs {
+			sigs[idx] = hashImagesMeta(scanned[idx].imgs, metas[dPos])
 		}
 		hits := 0
 		for _, idx := range checkIdxs {

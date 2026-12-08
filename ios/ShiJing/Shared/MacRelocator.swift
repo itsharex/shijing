@@ -122,10 +122,18 @@ enum MacRelocator {
         return updated
     }
 
-    /// 是否属于网络层连接失败（而非服务端返回 401/4xx/5xx 或取消），适合触发 Bonjour 地址恢复。
+    /// 是否属于网络层连接失败（而非服务端返回 401/4xx/5xx、主动取消或完全无网络），适合触发 Bonjour 地址恢复。
     static func isNetworkFailure(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if error is APIError { return false }
+        if let u = error as? URLError {
+            switch u.code {
+            case .cancelled, .notConnectedToInternet:
+                return false
+            default:
+                return true
+            }
+        }
         return true
     }
 
