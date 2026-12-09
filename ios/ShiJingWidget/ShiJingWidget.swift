@@ -226,7 +226,10 @@ enum TimelineMaker {
         let count = preview || running ? 1 : min(maxEntries, max(2, Int((horizon / step).rounded(.up))))
         let slot0 = Int(now.timeIntervalSince1970 / step)
         let px = pixels(context)
-        let allNames = snap.list?.items.map(\.name) ?? []
+        // 过滤手机离线队列里已标记待处理（删除原图 / 移出 / 不再选）的壁纸，避免继续出现在小组件轮播中
+        let hidden = HiddenWalls.load(macKey: key)
+        let rawNames = snap.list?.items.map(\.name) ?? []
+        let allNames = hidden.isEmpty ? rawNames : rawNames.filter { !hidden.contains($0) }
         // 缓存池尽量留住这一批的全部：1 分钟一换时 48 张轮得太快，也没法离线看完整一批。
         // 一次时间线只新下 `maxNewDownloads` 张，池子小的时候每 15 分钟接着补，慢慢补满。
         let poolTarget = max(Self.poolTarget, allNames.count)
@@ -238,11 +241,12 @@ enum TimelineMaker {
         let cachedNames = allNames.filter { dirIndex.hasImage(key, legacyKey: altKey, $0, px) }
         let coldStart = cachedNames.isEmpty
         let names = coldStart ? (client == nil ? [] : allNames) : cachedNames
+        let entryCount = names.isEmpty ? 1 : count
         var downloadedNames: [String] = []
         var downloadedSet: Set<String> = []
         var entries: [Entry] = []
         var newDownloads = 0
-        for i in 0..<count {
+        for i in 0..<entryCount {
             var e = base
             e.date = i == 0 ? now : Date(timeIntervalSince1970: Double(slot0 + i) * step)
             // 壁纸小组件只看图，不需要每条都带一份完整状态：60 条 × 几 KB 会让整条时间线大到系统不渲染
@@ -308,7 +312,7 @@ enum TimelineMaker {
             min(end, now.addingTimeInterval(photo ? 6 * 3600 : 30 * 60))
         }
         if !preview {
-            WidgetCache.prune(keep: max(Self.poolTarget, allNames.count), activeKey: key, online: client != nil, index: dirIndex)
+            WidgetCache.prune(keep: max(Self.poolTarget, rawNames.count), activeKey: key, online: client != nil, index: dirIndex)
         }
         return Timeline(entries: entries, policy: .after(next))
     }

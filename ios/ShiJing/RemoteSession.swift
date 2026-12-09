@@ -150,6 +150,7 @@ final class RemoteSession {
         ))
 
         if isDemo { return }
+        syncHiddenWallsToWidget()
         // 上次连上时留下的快照：还没连上之前先用它，离线也能看上回那批壁纸。
         // 一整份壁纸列表在后台读、解码，别卡住首帧。
         Task { @MainActor [weak self] in
@@ -170,10 +171,12 @@ final class RemoteSession {
     }
 
     /// 用磁盘上的快照先顶着一屏；已经连上、拿到实时状态了就不再覆盖。
-    private func restore(_ snap: OfflineStore.Snapshot) {
+    /// 离线队列中已标记待处理（删除 / 移出 / 不再选）的壁纸同步过滤掉，避免快照滞后导致复活。
+    func restore(_ snap: OfflineStore.Snapshot) {
         guard state == nil else { return }
         state = snap.state
-        walls = snap.walls
+        let hidden = Set(queued.map(\.name))
+        walls = hidden.isEmpty ? snap.walls : snap.walls.filter { !hidden.contains($0.name) }
         wallsRev = snap.wallsRev ?? snap.state.wallsRev
         heroName = snap.hero
         snapshotAt = snap.at

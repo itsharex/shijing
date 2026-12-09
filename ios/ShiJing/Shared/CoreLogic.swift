@@ -266,10 +266,30 @@ enum SlideshowLogic {
         return next
     }
 
-    /// 当前生效的播放列表：顺序模式用 `all`，随机模式优先用已生成的 `order`。
+    /// 当前生效的播放列表：顺序模式用 `all`，随机模式优先用已生成的 `order`（并滤除已不在 `all` 中的项，避免已标记删除的壁纸残留）。
     static func activeList(all: [String], shuffle: Bool, order: [String]) -> [String] {
         if !shuffle { return all }
-        return order.isEmpty ? all : order
+        guard !order.isEmpty else { return all }
+        let valid = Set(all)
+        let filtered = order.filter { valid.contains($0) }
+        return filtered.isEmpty ? all : filtered
+    }
+
+    /// 首张加载或当前项被移除后的候选列表：优先从 `current`（若仍在列表中）开始，依次尝试最多 `maxTries` 张有效壁纸。
+    static func fallbackCandidates(
+        in list: [String],
+        startingAt current: String?,
+        maxTries: Int = 12
+    ) -> [String] {
+        guard !list.isEmpty, maxTries > 0 else { return [] }
+        let start = current.flatMap { list.firstIndex(of: $0) } ?? 0
+        let limit = min(maxTries, list.count)
+        var out: [String] = []
+        out.reserveCapacity(limit)
+        for offset in 0..<limit {
+            out.append(list[(start + offset) % list.count])
+        }
+        return out
     }
 
     /// 计算沿 `delta`（+1 下一张 / -1 上一张）步进时依次尝试加载的候选文件名列表。

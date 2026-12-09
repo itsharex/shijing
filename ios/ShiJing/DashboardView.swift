@@ -151,8 +151,18 @@ struct DashboardView: View {
     private func openRequested() {
         guard let name = session.openRequest else { return }
         guard let w = session.wall(named: name) else {
+            if let queued = session.queued.first(where: { $0.name == name }) {
+                session.openRequest = nil
+                WidgetReload.all()
+                session.showNotice(
+                    queued.kind == .delete
+                        ? "该壁纸已标记删除，可在「待处理操作」中查看"
+                        : "该壁纸已标记待处理，可在「待处理操作」中查看"
+                )
+                return
+            }
             // 列表已拉到但目标壁纸不在当前批次：清掉过期请求，避免以后某批恰巧同名时误弹
-            if !session.walls.isEmpty {
+            if !session.walls.isEmpty || (session.state != nil && session.wallsRev != nil) {
                 session.openRequest = nil
             }
             return
@@ -531,6 +541,11 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
             await rotateHero()
         }
         .onChange(of: session.wallsRev) { slideName = nil }
+        .onChange(of: session.walls) {
+            if let name = slideName, session.wall(named: name) == nil {
+                slideName = nil
+            }
+        }
     }
 
     private var heroSlideshowBadge: some View {
@@ -574,6 +589,7 @@ private struct HeroCardContainer<WideContent: View, StackedContent: View>: View 
                 let next = walls[(start + step) % walls.count]
                 guard await ImageStore.shared.load(session, next.name, heroKind(next)) != nil else { continue }
                 if Task.isCancelled { return }
+                guard session.wall(named: next.name) != nil else { continue }
                 withAnimation(.easeInOut(duration: 0.8)) {
                     slideName = next.name == session.hero?.name ? nil : next.name
                 }

@@ -84,6 +84,17 @@ final class PreviewAndLogicTests: XCTestCase {
         XCTAssertEqual(SlideshowLogic.nextName(in: all, after: "d.jpg"), "a.jpg")
         XCTAssertEqual(SlideshowLogic.stepCandidates(in: all, current: "b.jpg", delta: 1), ["c.jpg", "d.jpg", "a.jpg"])
         XCTAssertEqual(SlideshowLogic.stepCandidates(in: all, current: "b.jpg", delta: -1), ["a.jpg", "d.jpg", "c.jpg"])
+        // 随机播放列表必须自动过滤掉已不在当前有效列表中的壁纸（如离线标记删除）
+        let remaining = ["a.jpg", "c.jpg", "d.jpg"]
+        XCTAssertEqual(
+            SlideshowLogic.activeList(all: remaining, shuffle: true, order: ["b.jpg", "d.jpg", "a.jpg", "c.jpg"]),
+            ["d.jpg", "a.jpg", "c.jpg"]
+        )
+        // 起点已失效或单张列表时的回退候选顺序
+        XCTAssertEqual(SlideshowLogic.fallbackCandidates(in: remaining, startingAt: "b.jpg"), ["a.jpg", "c.jpg", "d.jpg"])
+        XCTAssertEqual(SlideshowLogic.fallbackCandidates(in: remaining, startingAt: "c.jpg"), ["c.jpg", "d.jpg", "a.jpg"])
+        XCTAssertEqual(SlideshowLogic.fallbackCandidates(in: ["only.jpg"], startingAt: "deleted.jpg"), ["only.jpg"])
+        XCTAssertEqual(SlideshowLogic.fallbackCandidates(in: [], startingAt: "a.jpg"), [])
         XCTAssertEqual(SlideshowLogic.nextInterval(after: 10), 20)
         XCTAssertEqual(SlideshowLogic.nextInterval(after: 60), 5)
         XCTAssertEqual(SlideshowLogic.intervalLabel(60), "1分")

@@ -144,3 +144,51 @@ struct CurrentMac: Codable, Equatable {
         #endif
     }
 }
+
+/// 手机端离线队列里已标记待处理（删除原图 / 移出 / 不再选）的壁纸文件名集合，按 Mac ID 存入共享钥匙串。
+/// 免费签名没有 App Groups，小组件靠这里在离线和待确认期间同步隐藏这些壁纸，避免继续轮播。
+enum HiddenWalls {
+    struct Storage {
+        var read: (String) -> Data?
+        var write: (Data, String) -> Void
+        var delete: (String) -> Void
+
+        static let keychain = Storage(
+            read: { Keychain.data(account: $0) },
+            write: { Keychain.setData($0, account: $1) },
+            delete: { Keychain.deleteData(account: $0) }
+        )
+    }
+
+    static var storage: Storage = .keychain
+
+    private static func account(_ macKey: String) -> String { "hidden-walls." + macKey }
+
+    static func load(macKey: String) -> Set<String> {
+        guard !macKey.isEmpty,
+              let data = storage.read(account(macKey)),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return Set(list)
+    }
+
+    /// 同步隐藏名单到共享钥匙串；仅在内容确实变化时写入并返回 true。
+    @discardableResult
+    static func save(_ names: Set<String>, macKey: String) -> Bool {
+        guard !macKey.isEmpty else { return false }
+        if load(macKey: macKey) == names { return false }
+        if names.isEmpty {
+            storage.delete(account(macKey))
+            return true
+        }
+        guard let data = try? JSONEncoder().encode(names.sorted()) else { return false }
+        storage.write(data, account(macKey))
+        return true
+    }
+
+    static func clear(macKey: String) {
+        guard !macKey.isEmpty else { return }
+        storage.delete(account(macKey))
+    }
+}

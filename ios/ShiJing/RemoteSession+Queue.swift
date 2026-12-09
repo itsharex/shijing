@@ -45,11 +45,24 @@ extension RemoteSession {
     /// 删掉这台 Mac 还没补上的离线操作（在 MacStore 里移除它时调用）。
     nonisolated static func clearQueue(_ id: SavedMac.ID) {
         UserDefaults.standard.removeObject(forKey: queueKey(id.uuidString))
+        HiddenWalls.clear(macKey: id.uuidString)
     }
 
     static func loadQueue(_ id: String) -> [OfflineAction] {
         guard let data = UserDefaults.standard.data(forKey: queueKey(id)) else { return [] }
         return (try? LocalJSONCodec.makeDecoder().decode([OfflineAction].self, from: data)) ?? []
+    }
+
+    /// 把离线队列中待处理（含待确认删除）的壁纸名同步给小组件，变化时刷新小组件时间线。
+    func syncHiddenWallsToWidget(reloadWidgets: Bool = true) {
+        #if DEBUG
+        if Self.demoMode != nil { return }
+        #endif
+        let names = Set(queued.map(\.name))
+        let changed = HiddenWalls.save(names, macKey: macID.uuidString)
+        if changed, reloadWidgets, batchDepth == 0 {
+            WidgetReload.all()
+        }
     }
 
     private func saveQueue() {
@@ -58,6 +71,7 @@ extension RemoteSession {
         } else if let data = try? LocalJSONCodec.makeEncoder().encode(queued) {
             UserDefaults.standard.set(data, forKey: Self.queueKey(macID.uuidString))
         }
+        syncHiddenWallsToWidget()
     }
 
     func enqueue(_ kind: OfflineAction.Kind, _ w: Wallpaper) {
@@ -129,7 +143,8 @@ extension RemoteSession {
                 case .exclude:
                     var moved = false
                     var excluded = false
-                    if wall(named: act.name) != nil {
+                    let stillOnServer = serverWallNames.isEmpty ? (wall(named: act.name) != nil) : serverWallNames.contains(act.name)
+                    if stillOnServer {
                         do {
                             // 和在线时一样：从壁纸文件夹移出，并加进不再选
                             state = try await client().removeWallpaper(act.name, exclude: true)
@@ -145,6 +160,7 @@ extension RemoteSession {
                             // 但「不再选」和批次无关，下面照样按原图路径补进名单
                         }
                         // 「正在换壁纸」上面不接，交给外层保留队列、换完一批再补
+                        serverWallNames.remove(act.name)
                         walls.removeAll { $0.name == act.name }
                     }
                     if !excluded, let src = act.source, !src.isEmpty {
@@ -161,6 +177,7 @@ extension RemoteSession {
                     }
                 case .remove:
                     state = try await client().removeWallpaper(act.name, exclude: false)
+                    serverWallNames.remove(act.name)
                     walls.removeAll { $0.name == act.name }
                     removeQueued(act.id)
                     applied += 1
@@ -188,6 +205,9 @@ extension RemoteSession {
                 await refreshWalls()
             }
             Task { await refreshRecordsCache() } // 「不再选」的名单变了
+        }
+        if applied > 0 || expired > 0 {
+            WidgetReload.all()
         }
         var msg = ""
         if applied == 0, expired > 0 {
@@ -289,6 +309,7 @@ extension RemoteSession {
         guard deleted > 0 || expired > 0 else { return }
         if deleted > 0 { remember(wallsChanged: true) }
         await refreshWalls() // 批量删完把列表、walls_rev 和电脑对齐
+        WidgetReload.all()
         var msg = "已删除 \(deleted) 张原图"
         if expired > 0 { msg += "，\(expired) 张已不在这一批，跳过" }
         if left > 0 { msg += "，\(left) 张保留待确认" }

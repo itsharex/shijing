@@ -153,6 +153,7 @@ extension RemoteSession {
             state = try await client().undo()
             remember(wallsChanged: true)
             await refreshWalls()
+            WidgetReload.all()
             return name
         } catch {
             handleRequestError(error)
@@ -230,12 +231,12 @@ extension RemoteSession {
                 let list = try await self.client().wallpapers()
                 let changed = list.rev != self.wallsRev
                 self.serverWallNames = Set(list.items.map(\.name))
-                // 离线登记的「删除原图」在用户去「待处理操作」确认前仍留在电脑端，
-                // 刷新列表时继续隐藏它们，避免复活回网格并导致再次离线删除时去重静默失效。
-                let pendingDeletes = Set(self.queuedDeletes.map(\.name))
-                self.walls = pendingDeletes.isEmpty
+                // 离线队列中待处理的壁纸（待确认删除原图、尚未重放的移出 / 不再选）在电脑端仍可能存在，
+                // 刷新列表时继续隐藏它们，避免复活回网格、概览轮播和幻灯片，也避免再次离线删除时去重失效。
+                let hidden = Set(self.queued.map(\.name))
+                self.walls = hidden.isEmpty
                     ? list.items
-                    : list.items.filter { !pendingDeletes.contains($0.name) }
+                    : list.items.filter { !hidden.contains($0.name) }
                 self.wallsRev = list.rev
                 self.heroName = list.hero
                 self.remember(wallsChanged: true)
@@ -327,7 +328,10 @@ extension RemoteSession {
                 await refreshWalls()
             }
         }
-        if done > 0 { Task { await refreshRecordsCache() } }
+        if done > 0 {
+            WidgetReload.all()
+            Task { await refreshRecordsCache() }
+        }
         return done
     }
 
@@ -368,7 +372,10 @@ extension RemoteSession {
             // 先在本地去掉，不用等重新拉列表
             walls.removeAll { $0.name == w.name }
             if save { remember(wallsChanged: true) }
-            if refresh { await refreshWalls() }
+            if refresh {
+                await refreshWalls()
+                WidgetReload.all()
+            }
             // 删除记录 / 不再选名单变了：顺手更新手机上存的那份，断了也能看
             if records { Task { await refreshRecordsCache() } }
             return true

@@ -255,4 +255,59 @@ final class RemoteSessionTests: XCTestCase {
         XCTAssertTrue(MacRelocator.isNetworkFailure(URLError(.cannotConnectToHost)))
         XCTAssertTrue(MacRelocator.isNetworkFailure(URLError(.timedOut)))
     }
+
+    func testHiddenWallsSyncAndSnapshotRestoreFilterQueuedDeletes() {
+        var memStore: [String: Data] = [:]
+        HiddenWalls.storage = HiddenWalls.Storage(
+            read: { memStore[$0] },
+            write: { memStore[$1] = $0 },
+            delete: { memStore.removeValue(forKey: $0) }
+        )
+        defer { HiddenWalls.storage = .keychain }
+
+        let session = makeSession()
+        let key = session.macID.uuidString
+        let w1 = TestFixtures.makeWall("keep.jpg")
+        let w2 = TestFixtures.makeWall("marked-delete.jpg")
+        let w3 = TestFixtures.makeWall("marked-remove.jpg")
+
+        // 1. HiddenWalls 基础读写与幂等变更检测
+        XCTAssertTrue(HiddenWalls.load(macKey: key).isEmpty)
+        XCTAssertTrue(HiddenWalls.save(["a.jpg", "b.jpg"], macKey: key))
+        XCTAssertFalse(HiddenWalls.save(["b.jpg", "a.jpg"], macKey: key), "集合内容未变时不应重复写入")
+        XCTAssertEqual(HiddenWalls.load(macKey: key), ["a.jpg", "b.jpg"])
+        XCTAssertTrue(HiddenWalls.save([], macKey: key))
+        XCTAssertTrue(HiddenWalls.load(macKey: key).isEmpty)
+
+        // 2. 离线标记删除/移出同步到共享钥匙串，取消后移除
+        session.connection = .offline("离线")
+        session.walls = [w1, w2, w3]
+        session.enqueue(.delete, w2)
+        XCTAssertEqual(HiddenWalls.load(macKey: key), ["marked-delete.jpg"])
+        session.enqueue(.remove, w3)
+        XCTAssertEqual(HiddenWalls.load(macKey: key), ["marked-delete.jpg", "marked-remove.jpg"])
+
+        // 3. 冷启动恢复磁盘快照时，即使快照仍含旧条目，也必须滤除离线队列中已标记的壁纸
+        let fresh = RemoteSession(mac: session.mac, store: MacStore())
+        let staleSnap = OfflineStore.Snapshot(
+            state: TestFixtures.makeState(wallpapers: 3),
+            walls: [w1, w2, w3],
+            hero: w2.name,
+            wallsRev: "rev-1",
+            at: Date()
+        )
+        fresh.restore(staleSnap)
+        XCTAssertEqual(fresh.walls.map(\.name), ["keep.jpg"])
+        XCTAssertEqual(fresh.hero?.name, "keep.jpg", "原横幅已被标记删除时应自动回退到剩余有效壁纸")
+
+        // 4. 取消全部离线操作后清空共享隐藏名单
+        session.cancelAllQueued()
+        XCTAssertTrue(HiddenWalls.load(macKey: key).isEmpty)
+
+        // 5. 移除 Mac（clearQueue）一并清掉共享隐藏名单
+        session.enqueue(.delete, w2)
+        XCTAssertEqual(HiddenWalls.load(macKey: key), ["marked-delete.jpg"])
+        RemoteSession.clearQueue(session.macID)
+        XCTAssertTrue(HiddenWalls.load(macKey: key).isEmpty)
+    }
 }

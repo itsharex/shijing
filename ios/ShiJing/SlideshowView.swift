@@ -265,7 +265,15 @@ struct SlideshowView: View {
         #endif
         .onAppear {
             session.coverDepth += 1
-            wallNames = session.walls.map(\.name)
+            let names = session.walls.map(\.name)
+            guard !names.isEmpty else {
+                dismiss()
+                return
+            }
+            wallNames = names
+            if !names.contains(current) {
+                current = names[0]
+            }
             rebuildOrderIfNeeded(keeping: current)
             syncIdleTimer()
             hudToken += 1
@@ -295,17 +303,21 @@ struct SlideshowView: View {
                 dismiss()
                 return
             }
-            wallNames = newWalls.map(\.name)
-            rebuildOrderIfNeeded(keeping: current)
-        }
-        // 首张图片载入：离线且首张未缓存时自动跳到下一张已缓存的图，全都没有则给出明确提示而非永久转圈
-        .task {
-            if await loadAndShow(name: current, animated: false) {
-                schedulePrefetchNext(from: current)
+            let names = newWalls.map(\.name)
+            let currentRemoved = !names.contains(current)
+            wallNames = names
+            if currentRemoved {
+                stepTask?.cancel()
+                prefetchTask?.cancel()
+                rebuildOrderIfNeeded(keeping: names[0])
+                stepTask = Task { await loadInitialOrFallback(startingAt: nil, animated: true) }
             } else {
-                await step(1, resetTimer: false)
-                if shownImage == nil { loadFailed = true }
+                rebuildOrderIfNeeded(keeping: current)
             }
+        }
+        // 首张图片载入：若起点已不在当前列表或离线未缓存，自动顺延到下一张有效且已缓存的图；全都没有则给出明确提示而非永久转圈
+        .task {
+            await loadInitialOrFallback(startingAt: current, animated: false)
         }
         // 自动播放循环：间隔 / 播放状态 / 手动切图变化时重置倒计时；自动切图不递增 playToken，避免取消自身预取任务
         .task(id: "\(playing)|\(intervalSec)|\(shuffle)|\(playToken)|\(scenePhase == .active)") {
@@ -391,14 +403,38 @@ struct SlideshowView: View {
         }
     }
 
+    /// 从 `startingAt`（或列表首项）起依次尝试载入可显示的壁纸；离线遇到未缓存项自动顺延。
+    private func loadInitialOrFallback(startingAt start: String?, animated: Bool) async {
+        let list = activeList
+        guard !list.isEmpty else {
+            dismiss()
+            return
+        }
+        for candidate in SlideshowLogic.fallbackCandidates(in: list, startingAt: start) {
+            if Task.isCancelled { return }
+            if await loadAndShow(name: candidate, animated: animated) {
+                schedulePrefetchNext(from: candidate)
+                return
+            }
+        }
+        if !Task.isCancelled {
+            if session.wall(named: current) == nil, let first = activeList.first {
+                current = first
+            }
+            shownImage = nil
+            loadFailed = true
+        }
+    }
+
     @discardableResult
     private func loadAndShow(name: String, animated: Bool) async -> Bool {
+        // 已被移出或标记删除的壁纸不进入幻灯片展示（即使本地磁盘仍保留其缩略图/大图缓存供待处理页预览）
+        guard session.wall(named: name) != nil else { return false }
         var img = await ImageStore.shared.load(session, name, .image)
         if img == nil {
             img = await ImageStore.shared.load(session, name, .hero)
         }
-        guard let img else { return false }
-        if Task.isCancelled { return false }
+        guard let img, !Task.isCancelled, session.wall(named: name) != nil else { return false }
         loadFailed = false
         if animated {
             withAnimation(.easeInOut(duration: 0.7)) {
